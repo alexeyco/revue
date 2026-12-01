@@ -1,0 +1,34 @@
+# PRs are squash-merged, so the title becomes the commit on master. This checks
+# the style CONTRIBUTING.md asks for: one line, first person past tense, no
+# `type(scope):` prefix, no full stop at the end. The tense itself is left to
+# the reviewer; the check catches what a regex can.
+# pull_request_target so it also runs for forks without a maintainer's approval;
+# safe, as it only reads the title: no checkout, no code from the PR.
+name: PR title
+
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  check:
+    name: PR title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const title = context.payload.pull_request.title;
+            const problems = [];
+            if (/^[a-z]+(\([a-z0-9-]+\))?!?:/.test(title)) problems.push("Drop the `type(scope):` prefix and write a plain sentence, such as `Fixed the defaults merge`.");
+            if (!/^[A-Z]/.test(title)) problems.push("Start with a capital letter, as a sentence: `Added config`.");
+            if (/[.]$/.test(title)) problems.push("Leave off the full stop at the end.");
+            if (problems.length) {
+              core.summary.addRaw(`**PR title:** ${title}\n\n${problems.map((p) => `- ${p}`).join("\n")}\n\nSee [Pull requests](https://github.com/${context.repo.owner}/${context.repo.repo}/blob/master/CONTRIBUTING.md#pull-requests) in CONTRIBUTING.md. Editing the title re-runs this check.`);
+              await core.summary.write();
+              core.setFailed(problems.join(" "));
+            }

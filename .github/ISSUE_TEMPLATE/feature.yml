@@ -1,0 +1,37 @@
+name: Feature request
+description: Suggest something Revue should do.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Like an idea that's already here? Give it a 👍 instead of opening a new one. For anything bigger than a fix, settle whether it belongs before you build it.
+  - type: textarea
+    id: what
+    attributes:
+      label: What should it do?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why does it belong here?
+      description: What it helps you do, and how you do it today.
+    validations:
+      required: true
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Building it
+      options:
+        - label: I'd like to build this myself
+          required: false
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: "I confirm that:"
+      options:
+        - label: I searched the open and closed issues, and this isn't one of them
+          required: true
+        - label: I checked this myself. If an AI tool helped, I've confirmed what it found and edited what it wrote ([AI tools](https://github.com/alexeyco/revue/blob/master/CODE_OF_CONDUCT.md#ai-tools))
+          required: true
