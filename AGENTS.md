@@ -12,4 +12,3 @@ Revue is a Rust + Lua project, currently scaffolding only: community health file
 - CI's Rust jobs (`lint`, `test`) stay skipped until `Cargo.toml` exists; the `rust` job detects it. Markdown formatting and PR title checks run from day one. The skip is intentional while the repo is scaffolding — do not remove the gate to make the jobs run.
 - Format Markdown with `npx --yes prettier@3.9.6 --write "**/*.md"`; CI enforces it. One line per paragraph or list item, never hard-wrapped.
 - All documentation, issues, PRs and comments are written in English.
-- AI usage is disclosed in the PR template's "AI usage" section; a person stands behind every line and has run the change (CODE_OF_CONDUCT.md).

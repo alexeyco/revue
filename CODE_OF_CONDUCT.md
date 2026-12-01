@@ -18,7 +18,6 @@ Be respectful and assume good faith. Criticise code and ideas, not people. Haras
 
 AI tools are welcome here; this project is built with them. What matters is that a person stands behind the work.
 
-- **Say how you used AI.** The PR template asks which tool, and what it did: wrote the code, wrote the tests, helped debug, or nothing. Any answer is fine.
 - **Understand your change.** You can explain every line and how it fits the project, and you've run it.
 - **Check AI findings before you report them.** AI tools invent bugs and vulnerabilities that aren't there. Confirm a problem yourself before you open an issue.
 - **Answer review comments yourself.** Use an AI to help with the fix if you like, but the reply comes from you.

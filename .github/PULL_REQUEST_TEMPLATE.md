@@ -29,10 +29,6 @@ Closes #
 
 <!-- Anything a user could notice: changed settings, new prompts, files written. -->
 
-## AI usage
-
-<!-- Which tool, and what it did: wrote the code, wrote the tests, helped debug, or none. Any answer is fine; see CODE_OF_CONDUCT.md. -->
-
 ## Checklist
 
 - [ ] `cargo fmt --check` passes
