@@ -1,0 +1,17 @@
+# Build artifacts
+/target
+
+# Lua
+luac.out
+*.src.rock
+/lua_modules
+
+# Editors
+.idea/
+.vscode/
+*.swp
+*~
+
+# macOS
+.DS_Store
+._*
