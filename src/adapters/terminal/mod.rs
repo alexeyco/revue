@@ -955,6 +955,34 @@ mod tests {
     }
 
     #[test]
+    fn typing_renders_identically_to_a_full_rebuild() {
+        // The splice path (a draw per keystroke) must land on exactly the
+        // cells a single full rebuild of the same final editor text produces.
+        let text = " a note long enough to wrap across several rows here";
+        let mut typing = tui_with_note(Scheme::Light);
+        typing.cursor = 1;
+        typing.open_line_editor();
+        let mut typed = Terminal::new(TestBackend::new(40, 12)).unwrap();
+        for ch in text.chars() {
+            typing.on_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+            typed.draw(|f| typing.draw(f)).unwrap();
+        }
+        let mut fresh = tui_with_note(Scheme::Light);
+        fresh.cursor = 1;
+        fresh.open_line_editor();
+        for ch in text.chars() {
+            fresh.editor.as_mut().unwrap().insert(ch);
+        }
+        let mut whole = Terminal::new(TestBackend::new(40, 12)).unwrap();
+        whole.draw(|f| fresh.draw(f)).unwrap();
+        assert_eq!(
+            typed.backend().buffer(),
+            whole.backend().buffer(),
+            "the spliced rendering must equal a full rebuild"
+        );
+    }
+
+    #[test]
     fn tree_move_cancels_the_editor() {
         // The editor owns the keyboard, so no key path reaches a file switch
         // while it is open; the invariant still holds structurally.

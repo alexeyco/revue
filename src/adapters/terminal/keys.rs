@@ -305,7 +305,7 @@ impl Tui {
 
     /// The logical line index of (file, line, kind) in the selected file's
     /// diff; file-level notes (line 0) match no line.
-    fn line_index_of(&self, file: &str, line: usize, kind: Kind) -> Option<usize> {
+    pub(super) fn line_index_of(&self, file: &str, line: usize, kind: Kind) -> Option<usize> {
         if self.tree.selected() != Some(file) {
             return None;
         }
