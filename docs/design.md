@@ -37,34 +37,49 @@ Dependency direction is always inward: adapters -> application -> domain; the do
 
 ```text
 src/
-  main.rs                 # composition root: build adapters, inject into the session, run the TUI
+  main.rs                 # composition root: clap CLI, adapter wiring, delivery write
   core/                   # PURE: domain + application. No framework / I/O imports.
     domain/
-      annotation.rs       # Annotation, AnnotationStore (keyed replace/remove, ordering)
+      annotation.rs       # Annotation, AnnotationStore (ordered map + revision counter)
       diff.rs             # DiffLine/DiffFile/Hunk; parse unified diff text; hunk ranges
+      filetype.rs         # Lang: one place maps a path to its language kind
       message.rs          # format_annotations — the exact delivery contract
       tree.rs             # hierarchical file-tree model
       filter.rs           # FilterMode + untracked/annotated/reviewed filters
+    error.rs              # typed errors (thiserror) crossing the port boundaries
     application/
-      ports.rs            # outbound port traits (GitPort, SyntaxPort)
+      ports.rs            # outbound port traits (GitPort, SyntaxPort, LayoutPort)
       session.rs          # review session: use cases over the domain via ports
   adapters/
     git.rs                # git2 implementation of GitPort (returns plain text/lists)
-    syntax.rs             # line-lexer implementation of SyntaxPort (role spans)
+    syntax/               # line-lexer implementation of SyntaxPort (role spans)
+      mod.rs              # SyntaxAdapter: size guard, lexer state threading
+      lexer.rs            # the character-scanner tokenizer (pure)
+      keywords.rs         # keyword tables + per-language comment styles (LangSpec)
     layout.rs             # macOS TIS implementation of LayoutPort (physical-key commands)
     terminal/             # inbound adapter: crossterm events -> session; ratatui rendering
+      mod.rs              # Tui state, event loop, draw orchestration
+      editor.rs           # the inline editor state (line / file note)
+      keys.rs             # key dispatch (layout-aware)
+      diff.rs             # diff pane: pure row builder (RowsCtx), DiffCache, rendering
+      explorer.rs         # file-tree pane rendering
+      statusline.rs       # mode, indicators, counts
+      popups.rs           # annotation list (scrolling), cheat sheet, Popup state
+      palette.rs          # schemes and color mapping
+      wrap.rs             # colored-span word wrap (pure)
 ```
 
 Boundaries:
 
-- **Domain** holds the business rules: annotation replace/remove semantics, message ordering and fence/header protection, diff parsing, hunk-range expansion, filter logic. Pure functions and values; tested with no mocks.
+- **Domain** holds the business rules: annotation replace/remove semantics, message ordering and fence/header protection, diff parsing, hunk-range expansion, filter logic. Pure functions and values; tested with no mocks. `AnnotationStore` is a nested ordered map — delivery order falls out of iteration, and a revision counter lets view caches detect changes without cloning note texts. `filetype::Lang` is the single path→language mapping the lexer families, Nerd icons, and icon colors all consume (the delivery fence language stays extension-based per the message contract).
 - **Application (session)** orchestrates use cases (open snapshot, annotate, delete, switch filter, mark reviewed, reload, format delivery) against the domain through outbound ports. It never touches git2 or the terminal directly.
 - **Outbound ports** model capabilities, not technologies: `GitPort` returns the raw diff text, file lists, and file contents (the core parses the diff, keeping git2 out of the core); `SyntaxPort` returns highlighted spans for a line; `LayoutPort` resolves a typed character to the command on the same physical key in the US layout. Adapters (`git.rs`, `syntax.rs`, `layout.rs`) implement them.
 - **Inbound adapter (terminal)** maps crossterm key events to session use cases and draws the session state with ratatui. It holds no business rules.
-- **Delivery is the wrapper's job, not the TUI's.** The TUI renders to **stdout** (the terminal, standard crossterm) and writes the delivery message to the file named in **`REVUE_MSG_FILE`**, so the terminal stays free for the UI and the cursor probe can query it. Exit codes: `0` quit-and-send, `3` discard (ctrl+c), `1` error/crash. The wrapper creates a temp file, passes its path via `REVUE_MSG_FILE`, and only on exit `0` with a non-empty message does it paste the text to the origin (`rex api call block.event`) and press Enter (`rex send-key enter`). The TUI never calls rex.
-- **Composition root** (`main.rs`) is the single wiring location: it constructs the git2 and syntax adapters, injects them into the session, and runs the terminal loop. No hidden globals.
+- **Errors are typed.** `core::error::Error` (thiserror) crosses the port boundaries; the session stores it for the statusline; the binary propagates with anyhow and renders one line to stderr.
+- **Delivery is the wrapper's job, not the TUI's.** The TUI renders to **stdout** (the terminal, standard crossterm) and writes the delivery message to the file named in **`REVUE_MSG_FILE`**, so the terminal stays free for the UI and the cursor probe can query it. A failed write is a nonzero exit, never a silent clean send. Exit codes: `0` quit-and-send, `3` discard (ctrl+c), `1` error/crash. The wrapper creates a temp file, passes its path via `REVUE_MSG_FILE`, and only on exit `0` with a non-empty message does it paste the text to the origin (`rex api call block.event`) and press Enter (`rex send-key enter`). The TUI never calls rex.
+- **Composition root** (`main.rs`) is the single wiring location: it parses the CLI with clap (`--scheme light|dark`, an optional repository directory, `--help`/`--version`), constructs the git2, syntax, and layout adapters, injects them into the session and the TUI, and runs the terminal loop. No hidden globals.
 
-Testing per boundary: domain and message-format tests are pure `cargo test`; the session is tested with fake ports; the git2 adapter is tested against a real temp repository; the loop is verified end-to-end by `scripts/verify-loop.sh` against a live Rex server.
+Testing per boundary: domain and message-format tests are pure `cargo test`; the session is tested with fake ports; the git2 adapter is tested against a real temp repository; the loop is verified end-to-end by `scripts/verify-loop.sh` against a live Rex server. Lexer speed is tracked by `benches/lexer.rs` (`cargo bench`, manual, not a CI gate).
 
 ## File modes, filters, refresh (M2)
 
@@ -86,7 +101,7 @@ A repository may contain other git repositories, including inside git-ignored di
 
 ## Syntax highlighting
 
-- **Lexer:** a fast character-scanner behind the `SyntaxPort` (keywords per language family, strings, comments, numbers, markdown headings/inline code; block-comment and template-string state carried across lines; unknown extensions use a generic lexer). ~0.9ms for 780 markdown lines, ~17ms for rust. Syntax roles use terminal-friendly ANSI colors (keyword red, string green, number yellow, key blue, comment dim) so they follow the user's terminal palette; plain text uses the scheme's base color. Syntax itself writes no backgrounds (the diff tints are separate, below).
+- **Lexer:** a fast character-scanner behind the `SyntaxPort` (keywords per language family, strings, comments, numbers, markdown headings/inline code; block-comment and template-string state carried across lines; unknown extensions use a generic lexer). Keyword sets and per-language comment styles live in one `LangSpec` table keyed by `filetype::Lang`. ~0.2ms for 780 markdown lines, ~2ms for rust (`benches/lexer.rs`). Syntax roles use terminal-friendly ANSI colors (keyword red, string green, number yellow, key blue, comment dim) so they follow the user's terminal palette; plain text uses the scheme's base color. Syntax itself writes no backgrounds (the diff tints are separate, below).
 - **Diff display (no signs):** a single right-aligned line number (new side for added/context, old for removed) whose tinted column width is `max(3, digits(longest displayed file's line count))`, computed at start / mode switch / refresh so it is stable across files (All-mode files load up front so the widest line count is known before navigating, never recalculated per file selection), digits flush right with a one-column left pad inside the tint, then a purely visual pad column in the same gutter tint, then the separator space in the line tint before the code; the gutter is tinted only on added/removed lines (context stays transparent) and the number column runs the full pane height without reaching the statusline; the digits are softened and tinted by line kind (added green / removed red / context gray); added/removed are marked by **color only** — a full-width line-background tint plus a distinct gutter tint in a cohesive palette (light pastels `#dce8dc`/`#f2e2df` with `#cddecd`/`#e8d2cf` gutters; dark soft tints `#163024`/`#301a18` with `#20482e`/`#4c2624` gutters), no `+`/`-` signs. Removed lines' syntax is dimmed. Context stays transparent. Syntax highlighting on top; the cursor line's backing is context-dependent (neutral on context, darker green on added, darker red on removed — same hues as the line tint). Word wrap is on by default (toggle `w`): colored spans wrap at word boundaries to the content width (over-long words hard-split); continuation rows keep the gutter tint and full-width line tint continuous, with an empty number. Scrolling and the cursor operate in **visual rows** (wrapped lines expand to several), so the cursor never drifts off-screen on long wrapped files. Opening the inline editor keeps the view in place; it scrolls only when a long note's caret row would fall below the viewport. The expanded visual rows are cached per (file, snapshot, wrap, width, notes, editor), so cursor moves reuse them instead of re-wrapping the whole file — scrolling stays responsive on large files. `[`/`]` jump to the first line of the previous/next hunk (a run of added/removed lines) in the diff pane; from inside a hunk `[` lands on its start first, and with no hunk in that direction the cursor stays put. The keys are inert in the tree pane.
 - **Notes (annotations):** an annotated line and every row of its note carry a continuous thread in the note's color in the reserved left gutter column (column 0), replacing the comment glyph; the thread spans the annotated line (all its wrapped rows) down through all note rows. The note row mirrors the code row's tints — the number columns keep the gutter tint, while the separator column (before the hook) and the note content keep the plain line tint (transparent for context lines, like the untouched code line itself) — so the gutter column stays one color down the pane and line and note read as linked. The note text is yellow/amber (scheme-aware, readable on light and dark), italic, always word-wrapped, and hangs off the code text's left edge: a bold hook arrow (`↳`, same note color) leads from the annotated line into the note on the first row, the text is offset past it, and continuation rows align under the text. Pressing `a` (or `Enter` in the diff pane) opens the editor **in place** — the note row under the cursor line becomes the live input, wrapped identically, with the terminal's own cursor at the input position; `Enter` saves, `Esc` cancels. File-level notes (`A`) still use the statusline prompt.
 - **Explorer (transparent):** the tree pane has no backing and no divider from the diff; the cursor is a selection strip (bright when the pane is focused, dim otherwise) that tapers into an arrow head (``, U+E0B0; `▶` fallback) in the strip's own color over the transparent pane. A file's annotation count is right-aligned one column short of the arrow so the arrow never overlaps it. Line-number digits are softened in every mode.
@@ -94,7 +109,7 @@ A repository may contain other git repositories, including inside git-ignored di
 - **Layout-independent commands.** A key unbound as typed retries on the physical key's US command character, resolved through macOS TIS (`UCKeyTranslate` over the active layout and the ASCII-capable layout, cached per layout). Bound characters dispatch as typed, so `?` keeps working where the layout places it on another key; note text is never resolved. TIS is queried on the main thread only (the event loop); without layout data keys pass through unchanged.
 - **Scheme adaptation (M3):** the wrapper detects light/dark (`defaults read -g AppleInterfaceStyle`; absent = light) and passes `--scheme light|dark` to the TUI (default dark). Accents, base (Plain) text and gutter digits come from a scheme-dependent palette; syntax roles use terminal ANSI colors and adapt on their own. Layer-2 OSC 10/11 probing is best-effort with silent fallback: Rex does not answer OSC queries, so the scheme palette is the effective adaptation source.
 - **Rex SGR quirk (backgrounds):** Rex drops a truecolor background when the same SGR also resets the foreground (`39;48;2;…`), so any blank/background-only span (note gutter and fill, diff separator/fill, tree selection pad, explorer/statusline backing) carries an explicit foreground instead of `Reset`. For the same reason Plain text and file names use the scheme's base text color (`pal.text`) rather than `Reset`, while syntax roles keep terminal ANSI colors. This keeps the line/note tints rendering in Rex as they do in other terminals.
-- **Rules:** files over 5000 lines and unknown file types render unhighlighted (`Plain`). Highlighting is cached by `(file, snapshot version)` — annotations, reviewed marks and navigation within a file do not re-highlight; only a snapshot reload (mode/untracked/refresh) or a new file does. The diff renders borrowed lines (no per-frame clone) and redraws only on key/resize events.
+- **Rules:** files over 5000 lines and unknown file types render unhighlighted (`Plain`). Highlighting is cached by `(file, snapshot version)` — annotations, reviewed marks and navigation within a file do not re-highlight; only a snapshot reload (mode/untracked/refresh) or a new file does. The diff renders borrowed lines (no per-frame clone) and redraws only on key/resize events. The expanded visual rows are cached per (file, snapshot, wrap, width, gutter, annotation revision, editor) — the annotation store's revision counter keys note changes without cloning texts.
 
 ## Packaging / install (M4)
 

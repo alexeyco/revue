@@ -4,12 +4,22 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+anyhow = "1.0"
+clap = { version = "4.5", features = ["derive"] }
 crossterm = "0.29.0"
 git2 = { version = "0.21.0", features = ["vendored-libgit2"] }
 has-nerd-font = "0.20260228.0"
 ratatui = "0.30.2"
+thiserror = "2.0"
 unicode-width = "0.2.3"
 
 [dev-dependencies]
+criterion = "0.8.2"
 mockall = "0.15.0"
+pretty_assertions = "1.4"
+proptest = "1.6"
 tempfile = "3.27.0"
+
+[[bench]]
+name = "lexer"
+harness = false

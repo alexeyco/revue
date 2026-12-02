@@ -2,20 +2,21 @@
 //! Adapters (git2, the line lexer) implement these; the core never imports them.
 
 use crate::core::domain::syntax::Role;
+use crate::core::error::Error;
 
 /// Read-only access to the repository snapshot.
 #[cfg_attr(test, mockall::automock)]
 pub trait GitPort {
     /// Repository root (absolute path).
-    fn root(&self) -> Result<String, String>;
+    fn root(&self) -> Result<String, Error>;
     /// Full-context unified diff of the working tree vs HEAD (staged + unstaged).
-    fn changed_diff(&self) -> Result<String, String>;
+    fn changed_diff(&self) -> Result<String, Error>;
     /// All tracked file paths (relative to the root), sorted.
-    fn tracked_files(&self) -> Result<Vec<String>, String>;
+    fn tracked_files(&self) -> Result<Vec<String>, Error>;
     /// Untracked, non-ignored file paths (relative to the root).
-    fn untracked(&self) -> Result<Vec<String>, String>;
+    fn untracked(&self) -> Result<Vec<String>, Error>;
     /// Read a file's text; `Ok(None)` when missing or over the read limit.
-    fn read_file(&self, path: &str) -> Result<Option<String>, String>;
+    fn read_file(&self, path: &str) -> Result<Option<String>, Error>;
 }
 
 /// Syntax highlighting: turn a file's lines into per-line role-colored spans.
@@ -23,7 +24,9 @@ pub trait GitPort {
 pub trait SyntaxPort {
     /// Highlight `lines` for the file at `path`. Returns one span list per line;
     /// unknown extensions use a generic lexer; oversized files yield `Plain`.
-    fn highlight(&self, path: &str, lines: &[String]) -> Vec<Vec<(Role, String)>>;
+    // mockall's automock needs a named lifetime for the nested reference.
+    #[expect(clippy::needless_lifetimes)]
+    fn highlight<'a>(&self, path: &str, lines: &[&'a str]) -> Vec<Vec<(Role, String)>>;
 }
 
 /// Keyboard-layout normalization: the command character on the same physical

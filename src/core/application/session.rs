@@ -7,26 +7,27 @@ use crate::core::domain::annotation::{Annotation, AnnotationStore, Kind};
 use crate::core::domain::diff::{self, DiffFile};
 use crate::core::domain::filter::FilterMode;
 use crate::core::domain::message::{self, Contents};
+use crate::core::error::Error;
 
 use super::ports::GitPort;
 
 pub struct Session {
     git: Box<dyn GitPort>,
-    pub files: Vec<DiffFile>,
-    pub annotations: AnnotationStore,
-    pub reviewed: HashSet<String>,
-    pub mode: FilterMode,
-    pub show_untracked: bool,
-    pub annotated_only: bool,
-    pub hide_reviewed: bool,
-    pub error: Option<String>,
+    files: Vec<DiffFile>,
+    annotations: AnnotationStore,
+    reviewed: HashSet<String>,
+    mode: FilterMode,
+    show_untracked: bool,
+    annotated_only: bool,
+    hide_reviewed: bool,
+    error: Option<Error>,
     /// Bumped on every snapshot reload; lets the TUI cache highlighting.
-    pub version: u64,
+    version: u64,
 }
 
 impl Session {
     /// Open the review: take the initial (unstaged) snapshot.
-    pub fn open(git: Box<dyn GitPort>) -> Result<Session, String> {
+    pub fn open(git: Box<dyn GitPort>) -> Result<Session, Error> {
         git.root()?; // validate a workdir exists (bare repos unsupported)
         let mut s = Session {
             git,
@@ -58,7 +59,7 @@ impl Session {
         }
     }
 
-    fn read_snapshot(&self) -> Result<Vec<DiffFile>, String> {
+    fn read_snapshot(&self) -> Result<Vec<DiffFile>, Error> {
         let mut files = match self.mode {
             FilterMode::Changed => {
                 let mut f = diff::parse_diff(&self.git.changed_diff()?);
@@ -122,18 +123,22 @@ impl Session {
 
     /// Files visible under the active tree filters.
     pub fn visible_files(&self) -> Vec<&DiffFile> {
-        self.files
-            .iter()
-            .filter(|f| {
-                if self.annotated_only && self.annotations.count_for(&f.path) == 0 {
-                    return false;
-                }
-                if self.hide_reviewed && self.reviewed.contains(&f.path) {
-                    return false;
-                }
-                true
-            })
-            .collect()
+        self.files.iter().filter(|f| self.is_visible(f)).collect()
+    }
+
+    /// Whether any file passes the active tree filters (no allocation).
+    pub fn has_visible_files(&self) -> bool {
+        self.files.iter().any(|f| self.is_visible(f))
+    }
+
+    fn is_visible(&self, f: &DiffFile) -> bool {
+        if self.annotated_only && self.annotations.count_for(&f.path) == 0 {
+            return false;
+        }
+        if self.hide_reviewed && self.reviewed.contains(&f.path) {
+            return false;
+        }
+        true
     }
 
     /// Lazily load an `all`-mode file's content as context when it is selected.
@@ -169,6 +174,43 @@ impl Session {
 
     pub fn file(&self, path: &str) -> Option<&DiffFile> {
         self.files.iter().find(|f| f.path == path)
+    }
+
+    /// The snapshot's files, sorted by path.
+    pub fn files(&self) -> &[DiffFile] {
+        &self.files
+    }
+
+    pub fn annotations(&self) -> &AnnotationStore {
+        &self.annotations
+    }
+
+    pub fn is_reviewed(&self, file: &str) -> bool {
+        self.reviewed.contains(file)
+    }
+
+    pub fn reviewed_count(&self) -> usize {
+        self.reviewed.len()
+    }
+
+    pub fn mode(&self) -> FilterMode {
+        self.mode
+    }
+
+    pub fn annotated_only(&self) -> bool {
+        self.annotated_only
+    }
+
+    pub fn hide_reviewed(&self) -> bool {
+        self.hide_reviewed
+    }
+
+    pub fn error(&self) -> Option<&Error> {
+        self.error.as_ref()
+    }
+
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     /// Snapshot contents for the delivery formatter, rebuilt from the diff.
@@ -268,6 +310,7 @@ fn contains_hunk_word(text: &str) -> bool {
 mod tests {
     use super::*;
     use crate::core::application::ports::MockGitPort;
+    use pretty_assertions::assert_eq;
 
     fn mock_git() -> MockGitPort {
         let mut git = MockGitPort::new();
@@ -283,8 +326,8 @@ mod tests {
     #[test]
     fn open_loads_snapshot() {
         let s = Session::open(Box::new(mock_git())).unwrap();
-        assert_eq!(s.files.len(), 1);
-        assert_eq!(s.files[0].path, "a.rs");
+        assert_eq!(s.files().len(), 1);
+        assert_eq!(s.files()[0].path, "a.rs");
     }
 
     #[test]
@@ -299,9 +342,9 @@ mod tests {
             .times(1)
             .returning(|_| Ok(Some("hello\n".into())));
         let s = Session::open(Box::new(git)).unwrap();
-        assert_eq!(s.files.len(), 1);
-        assert_eq!(s.files[0].path, "new.rs");
-        assert_eq!(s.files[0].new_content(), vec!["hello"]);
+        assert_eq!(s.files().len(), 1);
+        assert_eq!(s.files()[0].path, "new.rs");
+        assert_eq!(s.files()[0].new_content(), vec!["hello"]);
     }
 
     #[test]
@@ -319,7 +362,7 @@ mod tests {
         let mut s = Session::open(Box::new(mock_git())).unwrap();
         s.annotate_line("a.rs", 2, Kind::Added, "note");
         s.annotate_line("a.rs", 2, Kind::Added, "   ");
-        assert!(s.annotations.is_empty());
+        assert!(s.annotations().is_empty());
         assert_eq!(s.delivery(), "");
     }
 
@@ -327,7 +370,7 @@ mod tests {
     fn hunk_word_expands_range() {
         let mut s = Session::open(Box::new(mock_git())).unwrap();
         s.annotate_line("a.rs", 2, Kind::Added, "fix this hunk please");
-        let a = s.annotations.get("a.rs", 2, Kind::Added).unwrap();
+        let a = s.annotations().get("a.rs", 2, Kind::Added).unwrap();
         assert_eq!(a.end_line, Some(2));
         assert!(s.delivery().contains("## a.rs:2-2 (+)"));
     }
@@ -336,7 +379,7 @@ mod tests {
     fn hunk_substring_does_not_expand() {
         let mut s = Session::open(Box::new(mock_git())).unwrap();
         s.annotate_line("a.rs", 2, Kind::Added, "hunkiness");
-        let a = s.annotations.get("a.rs", 2, Kind::Added).unwrap();
+        let a = s.annotations().get("a.rs", 2, Kind::Added).unwrap();
         assert_eq!(a.end_line, None);
     }
 
@@ -365,10 +408,10 @@ mod tests {
         git.expect_tracked_files()
             .returning(|| Ok(vec!["t.rs".into()]));
         let mut s = Session::open(Box::new(git)).unwrap();
-        assert_eq!(s.files[0].path, "a.rs");
+        assert_eq!(s.files()[0].path, "a.rs");
         s.set_mode(FilterMode::All);
-        assert_eq!(s.mode, FilterMode::All);
-        assert_eq!(s.files[0].path, "t.rs");
+        assert_eq!(s.mode(), FilterMode::All);
+        assert_eq!(s.files()[0].path, "t.rs");
     }
 
     #[test]
@@ -380,14 +423,14 @@ mod tests {
         git.expect_read_file().returning(|_| Ok(Some("x\n".into())));
         git.expect_tracked_files().returning(|| Ok(vec![]));
         let mut s = Session::open(Box::new(git)).unwrap();
-        assert_eq!(s.files.len(), 1);
+        assert_eq!(s.files().len(), 1);
         s.toggle_untracked();
-        assert_eq!(s.files.len(), 0);
+        assert_eq!(s.files().len(), 0);
         s.toggle_untracked();
-        assert_eq!(s.files.len(), 1);
+        assert_eq!(s.files().len(), 1);
         s.set_mode(FilterMode::All);
         s.toggle_untracked();
-        assert_eq!(s.mode, FilterMode::All);
+        assert_eq!(s.mode(), FilterMode::All);
     }
 
     #[test]
@@ -406,8 +449,8 @@ mod tests {
         let mut s = Session::open(Box::new(mock_git())).unwrap();
         s.annotate_line("a.rs", 2, Kind::Added, "note");
         s.refresh();
-        assert_eq!(s.annotations.len(), 1);
-        assert!(s.error.is_none());
+        assert_eq!(s.annotations().len(), 1);
+        assert!(s.error().is_none());
     }
 
     #[test]
@@ -422,9 +465,85 @@ mod tests {
             .returning(|_| Ok(Some("line\n".into())));
         let mut s = Session::open(Box::new(git)).unwrap();
         s.set_mode(FilterMode::All);
-        assert_eq!(s.files.len(), 1);
-        assert!(s.files[0].hunks.is_empty());
+        assert_eq!(s.files().len(), 1);
+        assert!(s.files()[0].hunks.is_empty());
         s.ensure_loaded("t.rs");
-        assert!(!s.files[0].hunks.is_empty());
+        assert!(!s.files()[0].hunks.is_empty());
+    }
+
+    #[test]
+    fn refresh_failure_keeps_the_previous_snapshot() {
+        let mut git = MockGitPort::new();
+        git.expect_root().returning(|| Ok("/repo".into()));
+        let mut seq = mockall::Sequence::new();
+        git.expect_changed_diff()
+            .times(1)
+            .in_sequence(&mut seq)
+            .returning(|| {
+                Ok("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,2 @@\n fn main() {\n+    new();\n".into())
+            });
+        git.expect_changed_diff()
+            .times(1)
+            .in_sequence(&mut seq)
+            .returning(|| Err(Error::Diff("boom".into())));
+        git.expect_untracked().returning(|| Ok(vec![]));
+        git.expect_read_file().returning(|_| Ok(None));
+        let mut s = Session::open(Box::new(git)).unwrap();
+        assert_eq!(s.files().len(), 1);
+        s.refresh();
+        assert_eq!(s.files().len(), 1, "the previous snapshot stays");
+        assert!(s.error().is_some(), "the error shows for R retry");
+        // Annotations survive and still deliver from the kept snapshot.
+        s.annotate_line("a.rs", 2, Kind::Added, "note");
+        assert!(s.delivery().contains("## a.rs:2 (+)"));
+    }
+
+    #[test]
+    fn retry_after_error_recovers() {
+        let mut git = MockGitPort::new();
+        git.expect_root().returning(|| Ok("/repo".into()));
+        let mut seq = mockall::Sequence::new();
+        let ok = || {
+            Ok(
+                "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-a\n+b\n"
+                    .to_string(),
+            )
+        };
+        git.expect_changed_diff()
+            .times(1)
+            .in_sequence(&mut seq)
+            .returning(ok);
+        git.expect_changed_diff()
+            .times(1)
+            .in_sequence(&mut seq)
+            .returning(|| Err(Error::Diff("boom".into())));
+        git.expect_changed_diff()
+            .times(1)
+            .in_sequence(&mut seq)
+            .returning(ok);
+        git.expect_untracked().returning(|| Ok(vec![]));
+        git.expect_read_file().returning(|_| Ok(None));
+        let mut s = Session::open(Box::new(git)).unwrap();
+        s.refresh();
+        assert!(s.error().is_some());
+        s.refresh();
+        assert!(s.error().is_none(), "a successful retry clears the error");
+        assert_eq!(s.files().len(), 1);
+    }
+
+    #[test]
+    fn version_bumps_on_every_reload() {
+        let mut git = MockGitPort::new();
+        git.expect_root().returning(|| Ok("/repo".into()));
+        git.expect_changed_diff().returning(|| Ok(String::new()));
+        git.expect_untracked().returning(|| Ok(vec![]));
+        git.expect_read_file().returning(|_| Ok(None));
+        git.expect_tracked_files().returning(|| Ok(vec![]));
+        let mut s = Session::open(Box::new(git)).unwrap();
+        let v0 = s.version();
+        s.refresh();
+        assert!(s.version() > v0, "refresh invalidates view caches");
+        s.toggle_untracked();
+        assert!(s.version() > v0 + 1, "untracked re-reads the snapshot");
     }
 }

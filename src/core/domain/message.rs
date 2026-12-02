@@ -20,7 +20,6 @@ pub type Contents = BTreeMap<String, FileContent>;
 pub fn format_annotations(store: &AnnotationStore, contents: &Contents) -> String {
     store
         .ordered()
-        .iter()
         .map(|ann| format_entry(ann, contents.get(&ann.file)))
         .collect::<Vec<_>>()
         .join("\n\n")
@@ -119,20 +118,7 @@ pub fn language_for(path: &str) -> &'static str {
     if base == "makefile" || base == "gnumakefile" {
         return "makefile";
     }
-    let ext = base.rsplit('.').next().unwrap_or("");
-    match ext {
-        "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "json" | "md" | "markdown" | "css"
-        | "scss" | "html" | "xml" | "py" | "go" | "rs" | "rb" | "php" | "java" | "kt" | "swift"
-        | "c" | "h" | "cpp" | "hpp" | "cs" | "sh" | "bash" | "zsh" | "fish" | "ps1" | "sql"
-        | "yaml" | "yml" | "toml" | "ini" | "lua" | "vim" | "el" | "clj" | "ex" | "exs" | "erl"
-        | "hs" | "ml" | "dart" | "r" | "jl" | "scala" | "groovy" | "tf" | "hcl" => ext_static(ext),
-        _ => "",
-    }
-}
-
-fn ext_static(ext: &str) -> &'static str {
-    // The match above only reaches here for known extensions; map to a static.
-    match ext {
+    match base.rsplit('.').next().unwrap_or("") {
         "js" => "js",
         "jsx" => "jsx",
         "ts" => "ts",
@@ -192,6 +178,7 @@ fn ext_static(ext: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pretty_assertions::assert_eq;
 
     fn contents(file: &str, new: &[&str], old: &[&str]) -> Contents {
         let mut c = Contents::new();
@@ -279,6 +266,26 @@ mod tests {
         let c = contents("a.md", &["```"], &[]);
         let msg = format_annotations(&s, &c);
         assert!(msg.contains("````md\n```\n````"));
+    }
+
+    #[test]
+    fn deeply_indented_backticks_do_not_extend_the_fence() {
+        // Four leading spaces: not an indented-code threat, fence stays 3.
+        let mut s = AnnotationStore::new();
+        s.put(ann("a.md", 1, Kind::Added, "note"));
+        let c = contents("a.md", &["    ```"], &[]);
+        let msg = format_annotations(&s, &c);
+        assert!(msg.contains("```md\n    ```\n```"));
+    }
+
+    #[test]
+    fn deeply_indented_body_lines_are_not_protected() {
+        // Four leading spaces: not a header/fence lookalike, no extra space.
+        let mut s = AnnotationStore::new();
+        s.put(ann("a.rs", 0, Kind::File, "    ## looks like a header"));
+        let msg = format_annotations(&s, &Contents::new());
+        assert!(msg.contains("    ## looks like a header"));
+        assert!(!msg.contains("     ## looks like a header"));
     }
 
     #[test]

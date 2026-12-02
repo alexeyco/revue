@@ -73,6 +73,7 @@ pub fn file_order(rows: &[TreeRow]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pretty_assertions::assert_eq;
 
     fn paths(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()

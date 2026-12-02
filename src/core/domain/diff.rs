@@ -25,8 +25,6 @@ pub struct Hunk {
 pub struct DiffFile {
     pub path: String,
     pub hunks: Vec<Hunk>,
-    pub binary: bool,
-    pub mode_only: bool,
 }
 
 impl DiffFile {
@@ -80,8 +78,6 @@ pub fn parse_diff(text: &str) -> Vec<DiffFile> {
     let mut new_no = 0usize;
     let mut path_from_minus: Option<String> = None;
     let mut path_from_plus: Option<String> = None;
-    let mut saw_hunk = false;
-    let mut saw_mode = false;
 
     let flush_hunk = |current: &mut Option<DiffFile>, hunk: &mut Option<Hunk>| {
         if let (Some(f), Some(h)) = (current.as_mut(), hunk.take())
@@ -94,23 +90,16 @@ pub fn parse_diff(text: &str) -> Vec<DiffFile> {
                       current: &mut Option<DiffFile>,
                       hunk: &mut Option<Hunk>,
                       minus: &mut Option<String>,
-                      plus: &mut Option<String>,
-                      saw_hunk: &mut bool,
-                      saw_mode: &mut bool| {
+                      plus: &mut Option<String>| {
         flush_hunk(current, hunk);
         if let Some(mut f) = current.take() {
             if let Some(p) = plus.take().or_else(|| minus.take()) {
                 f.path = p;
             }
-            if !*saw_hunk && *saw_mode {
-                f.mode_only = true;
-            }
             if !f.path.is_empty() {
                 files.push(f);
             }
         }
-        *saw_hunk = false;
-        *saw_mode = false;
     };
 
     for raw in text.lines() {
@@ -121,8 +110,6 @@ pub fn parse_diff(text: &str) -> Vec<DiffFile> {
                 &mut hunk,
                 &mut path_from_minus,
                 &mut path_from_plus,
-                &mut saw_hunk,
-                &mut saw_mode,
             );
             current = Some(DiffFile {
                 path: header_path(rest),
@@ -131,16 +118,6 @@ pub fn parse_diff(text: &str) -> Vec<DiffFile> {
             continue;
         }
         if current.is_none() {
-            continue;
-        }
-        if raw.starts_with("Binary files ") || raw.starts_with("GIT binary patch") {
-            if let Some(f) = current.as_mut() {
-                f.binary = true;
-            }
-            continue;
-        }
-        if raw.starts_with("old mode ") || raw.starts_with("new mode ") {
-            saw_mode = true;
             continue;
         }
         if let Some(rest) = raw.strip_prefix("--- ") {
@@ -157,7 +134,6 @@ pub fn parse_diff(text: &str) -> Vec<DiffFile> {
             old_no = o;
             new_no = n;
             hunk = Some(Hunk::default());
-            saw_hunk = true;
             continue;
         }
         if hunk.is_none() {
@@ -212,8 +188,6 @@ pub fn parse_diff(text: &str) -> Vec<DiffFile> {
         &mut hunk,
         &mut path_from_minus,
         &mut path_from_plus,
-        &mut saw_hunk,
-        &mut saw_mode,
     );
     files
 }
@@ -233,8 +207,6 @@ pub fn file_as_added(path: &str, content: &str) -> DiffFile {
     DiffFile {
         path: path.into(),
         hunks: vec![Hunk { lines }],
-        binary: false,
-        mode_only: false,
     }
 }
 
@@ -253,8 +225,6 @@ pub fn file_as_context(path: &str, content: &str) -> DiffFile {
     DiffFile {
         path: path.into(),
         hunks: vec![Hunk { lines }],
-        binary: false,
-        mode_only: false,
     }
 }
 
@@ -280,24 +250,27 @@ fn side_path(rest: &str) -> Option<String> {
 }
 
 /// Unquote a git octal-quoted path ("..." with \NNN escapes); else return as-is.
+/// Escaped bytes are collected and decoded as UTF-8 (git quotes raw bytes), so
+/// multi-byte paths round-trip.
 fn unquote(s: &str) -> String {
     let s = s.trim();
     if !s.starts_with('"') || !s.ends_with('"') || s.len() < 2 {
         return s.to_string();
     }
     let inner = &s[1..s.len() - 1];
-    let mut out = String::new();
+    let mut out: Vec<u8> = Vec::with_capacity(inner.len());
     let mut chars = inner.chars().peekable();
     while let Some(c) = chars.next() {
         if c != '\\' {
-            out.push(c);
+            let mut buf = [0u8; 4];
+            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
             continue;
         }
         match chars.next() {
-            Some('n') => out.push('\n'),
-            Some('t') => out.push('\t'),
-            Some('"') => out.push('"'),
-            Some('\\') => out.push('\\'),
+            Some('n') => out.push(b'\n'),
+            Some('t') => out.push(b'\t'),
+            Some('"') => out.push(b'"'),
+            Some('\\') => out.push(b'\\'),
             Some(d) if d.is_ascii_digit() => {
                 let mut oct = String::new();
                 oct.push(d);
@@ -310,14 +283,17 @@ fn unquote(s: &str) -> String {
                     }
                 }
                 if let Ok(byte) = u8::from_str_radix(&oct, 8) {
-                    out.push(byte as char);
+                    out.push(byte);
                 }
             }
-            Some(other) => out.push(other),
+            Some(other) => {
+                let mut buf = [0u8; 4];
+                out.extend_from_slice(other.encode_utf8(&mut buf).as_bytes());
+            }
             None => {}
         }
     }
-    out
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Parse `@@ -o[,oc] +n[,nc] @@ ...` into (old_start, new_start).
@@ -345,6 +321,8 @@ fn parse_hunk_header(rest: &str) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pretty_assertions::assert_eq;
+    use proptest::prelude::*;
 
     const SAMPLE: &str = "diff --git a/a.rs b/a.rs\nindex 111..222 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -1,3 +1,4 @@\n fn main() {\n-    old();\n+    new();\n+    extra();\n }\n";
 
@@ -396,13 +374,6 @@ mod tests {
     }
 
     #[test]
-    fn binary_flag() {
-        let text = "diff --git a/i.png b/i.png\nBinary files a/i.png and b/i.png differ\n";
-        let f = &parse_diff(text)[0];
-        assert!(f.binary);
-    }
-
-    #[test]
     fn multiple_files() {
         let text = format!(
             "{}diff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-x\n+y\n",
@@ -411,5 +382,117 @@ mod tests {
         let files = parse_diff(&text);
         assert_eq!(files.len(), 2);
         assert_eq!(files[1].path, "b.rs");
+    }
+
+    #[test]
+    fn multiple_hunks_within_one_file() {
+        let text = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,2 @@\n-a\n+b\n@@ -5,2 +5,2 @@\n-c\n+d\n";
+        let files = parse_diff(text);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].hunks.len(), 2);
+        let lines: Vec<&DiffLine> = files[0].lines().collect();
+        // The second hunk's counters restart from its header.
+        assert_eq!(lines[0].old_line, Some(1));
+        assert_eq!(lines[0].new_line, None);
+        assert_eq!(lines[1].new_line, Some(1));
+        assert_eq!(lines[2].old_line, Some(5));
+        assert_eq!(lines[3].new_line, Some(5));
+        assert_eq!(lines[3].old_line, None);
+    }
+
+    #[test]
+    fn no_newline_marker_is_ignored() {
+        let text = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n";
+        let f = &parse_diff(text)[0];
+        let lines: Vec<&DiffLine> = f.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].text, "old");
+        assert_eq!(lines[1].text, "new");
+    }
+
+    #[test]
+    fn zero_count_hunk_header_starts_at_zero() {
+        let text =
+            "diff --git a/n.rs b/n.rs\n--- /dev/null\n+++ b/n.rs\n@@ -0,0 +1,2 @@\n+one\n+two\n";
+        let f = &parse_diff(text)[0];
+        let lines: Vec<&DiffLine> = f.lines().collect();
+        assert_eq!(lines[0].old_line, None);
+        assert_eq!(lines[0].new_line, Some(1));
+        assert_eq!(lines[1].new_line, Some(2));
+    }
+
+    #[test]
+    fn quoted_paths_unquote() {
+        // A path with a space, quoted by git.
+        let text = "diff --git a/a\\ b.rs b/a\\ b.rs\n--- \"a/b\\ c.rs\"\n+++ \"a/b\\ c.rs\"\n@@ -1 +1 @@\n-x\n+y\n";
+        let f = &parse_diff(text)[0];
+        assert_eq!(f.path, "a/b c.rs");
+    }
+
+    #[test]
+    fn octal_quoted_utf8_path_round_trips() {
+        // "数.md" as UTF-8 bytes octal-quoted by git.
+        assert_eq!(unquote("\"\\346\\225\\260.md\""), "数.md");
+    }
+
+    #[test]
+    fn unquote_escapes() {
+        assert_eq!(unquote("\"a\\nb\\tc\\\\d\\\"e\""), "a\nb\tc\\d\"e");
+        assert_eq!(unquote("plain.rs"), "plain.rs");
+        assert_eq!(unquote("\"unterminated"), "\"unterminated");
+    }
+
+    proptest! {
+        /// 0 = added, 1 = removed, 2 = context.
+        #[test]
+        fn parsed_counters_increment_by_line_kind(
+            old_start in 1usize..50usize,
+            new_start in 1usize..50usize,
+            ops in proptest::collection::vec(
+                prop_oneof![Just(0u8), Just(1u8), Just(2u8)],
+                1..24
+            ),
+        ) {
+            let mut text = String::from("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n");
+            text.push_str(&format!("@@ -{old_start} +{new_start} @@\n"));
+            for op in &ops {
+                text.push_str(match op {
+                    1 => "-",
+                    0 => "+",
+                    _ => " ",
+                });
+                text.push_str("x\n");
+            }
+            let files = parse_diff(&text);
+            prop_assert_eq!(files.len(), 1);
+            let lines: Vec<&DiffLine> = files[0].lines().collect();
+            prop_assert_eq!(lines.len(), ops.len());
+            let (mut old, mut new) = (old_start, new_start);
+            for (l, op) in lines.iter().zip(&ops) {
+                match op {
+                    1 => {
+                        prop_assert_eq!(l.old_line, Some(old));
+                        prop_assert_eq!(l.new_line, None);
+                        old += 1;
+                    }
+                    0 => {
+                        prop_assert_eq!(l.new_line, Some(new));
+                        prop_assert_eq!(l.old_line, None);
+                        new += 1;
+                    }
+                    _ => {
+                        prop_assert_eq!(l.old_line, Some(old));
+                        prop_assert_eq!(l.new_line, Some(new));
+                        old += 1;
+                        new += 1;
+                    }
+                }
+            }
+            // The rebuilt contents partition the lines by side.
+            let removed: usize = ops.iter().filter(|&&o| o == 1).count();
+            let added: usize = ops.iter().filter(|&&o| o == 0).count();
+            prop_assert_eq!(files[0].old_content().len(), ops.len() - added);
+            prop_assert_eq!(files[0].new_content().len(), ops.len() - removed);
+        }
     }
 }

@@ -47,10 +47,15 @@ The TUI SHALL highlight syntax with a fast line lexer, using terminal ANSI role 
 - **WHEN** a line is highlighted
 - **THEN** keywords, strings, numbers, keys, and comments take terminal ANSI colors that follow the user's palette
 
-#### Large or unknown files
+#### Large files
 
-- **WHEN** a file is over 5000 lines or has an unknown type
+- **WHEN** a file is over 5000 lines
 - **THEN** it renders unhighlighted
+
+#### Unknown file types
+
+- **WHEN** a file's extension is not recognized
+- **THEN** it renders through the generic lexer: plain text with literal highlighting (true/false/null and the like), not a full language grammar
 
 ### Cursor
 

@@ -22,7 +22,7 @@ The TUI SHALL exit with a send intent on `q` and without sending on `ctrl+c`.
 
 #### Crash
 
-- **WHEN** the TUI exits nonzero (crash)
+- **WHEN** the TUI exits nonzero (crash, or the delivery message could not be written)
 - **THEN** the wrapper delivers nothing and the tab closes
 
 ### Esc is contextual

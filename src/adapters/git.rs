@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use git2::{DiffFormat, DiffOptions, Repository, StatusOptions};
 
 use crate::core::application::ports::GitPort;
+use crate::core::error::Error;
 
 /// Self-imposed limits: the diff output cap and the file read cap.
 const DIFF_CAP: usize = 8 * 1024 * 1024 - 1024;
@@ -23,12 +24,9 @@ pub struct GitAdapter {
 }
 
 impl GitAdapter {
-    pub fn discover(cwd: &str) -> Result<Self, String> {
-        let root = Repository::discover(cwd).map_err(|e| format!("Not a git repository: {}", e))?;
-        let root_path = root
-            .workdir()
-            .ok_or_else(|| "bare repository has no workdir".to_string())?
-            .to_path_buf();
+    pub fn discover(cwd: &str) -> Result<Self, Error> {
+        let root = Repository::discover(cwd).map_err(|e| Error::NotARepo(e.to_string()))?;
+        let root_path = root.workdir().ok_or(Error::BareRepo)?.to_path_buf();
         let mut nested = Vec::new();
         for (path, prefix) in find_nested(&root_path) {
             if let Ok(repo) = Repository::open(&path) {
@@ -42,7 +40,7 @@ impl GitAdapter {
         })
     }
 
-    fn aggregate_diff(&self) -> Result<String, String> {
+    fn aggregate_diff(&self) -> Result<String, Error> {
         let mut out = repo_diff(&self.root)?;
         for (repo, prefix) in &self.nested {
             out.push_str(&prefix_diff(&repo_diff(repo)?, prefix));
@@ -87,17 +85,17 @@ fn find_nested(root: &Path) -> Vec<(PathBuf, String)> {
     result
 }
 
-fn repo_diff(repo: &Repository) -> Result<String, String> {
+fn repo_diff(repo: &Repository) -> Result<String, Error> {
     let mut opts = DiffOptions::new();
     opts.context_lines(u32::MAX);
     let head = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
     let diff = repo
         .diff_tree_to_workdir(head.as_ref(), Some(&mut opts))
-        .map_err(|e| format!("git diff failed: {}", e))?;
+        .map_err(|e| Error::Diff(e.to_string()))?;
     print_diff(&diff)
 }
 
-fn print_diff(diff: &git2::Diff) -> Result<String, String> {
+fn print_diff(diff: &git2::Diff) -> Result<String, Error> {
     let mut buf = String::new();
     diff.print(DiffFormat::Patch, |_delta, _hunk, line| {
         match line.origin() {
@@ -109,12 +107,9 @@ fn print_diff(diff: &git2::Diff) -> Result<String, String> {
         }
         true
     })
-    .map_err(|e| format!("git diff print failed: {}", e))?;
+    .map_err(|e| Error::Diff(e.to_string()))?;
     if buf.len() >= DIFF_CAP {
-        return Err(
-            "diff exceeds the 8 MiB limit — narrow the filter, or commit or stash some changes"
-                .into(),
-        );
+        return Err(Error::DiffTooLarge);
     }
     Ok(buf)
 }
@@ -152,31 +147,33 @@ fn prefix_side(side: &str, prefix: &str) -> String {
     }
 }
 
-fn repo_tracked(repo: &Repository) -> Result<Vec<String>, String> {
-    let index = repo
-        .index()
-        .map_err(|e| format!("git index failed: {}", e))?;
+fn repo_tracked(repo: &Repository) -> Result<Vec<String>, Error> {
+    let index = repo.index().map_err(|e| Error::Index(e.to_string()))?;
     Ok(index
         .iter()
         .map(|e| String::from_utf8_lossy(&e.path).to_string())
         .collect())
 }
 
-fn repo_untracked(repo: &Repository) -> Result<Vec<String>, String> {
+fn repo_untracked(repo: &Repository) -> Result<Vec<String>, Error> {
     let mut opts = StatusOptions::new();
     opts.include_untracked(true).recurse_untracked_dirs(true);
     let statuses = repo
         .statuses(Some(&mut opts))
-        .map_err(|e| format!("git status failed: {}", e))?;
+        .map_err(|e| Error::Status(e.to_string()))?;
     Ok(statuses
         .iter()
         .filter(|s| s.status().is_wt_new())
         .filter_map(|s| s.path().ok().map(|p| p.to_string()))
+        // A trailing slash is a directory git does not descend into (a nested
+        // repository): its changes come from that repository itself, so it
+        // must not surface as a phantom untracked file.
+        .filter(|p| !p.ends_with('/'))
         .collect())
 }
 
 impl GitPort for GitAdapter {
-    fn root(&self) -> Result<String, String> {
+    fn root(&self) -> Result<String, Error> {
         Ok(self
             .root_path
             .to_string_lossy()
@@ -184,11 +181,11 @@ impl GitPort for GitAdapter {
             .to_string())
     }
 
-    fn changed_diff(&self) -> Result<String, String> {
+    fn changed_diff(&self) -> Result<String, Error> {
         self.aggregate_diff()
     }
 
-    fn tracked_files(&self) -> Result<Vec<String>, String> {
+    fn tracked_files(&self) -> Result<Vec<String>, Error> {
         let mut paths = repo_tracked(&self.root)?;
         for (repo, prefix) in &self.nested {
             for p in repo_tracked(repo)? {
@@ -199,7 +196,7 @@ impl GitPort for GitAdapter {
         Ok(paths)
     }
 
-    fn untracked(&self) -> Result<Vec<String>, String> {
+    fn untracked(&self) -> Result<Vec<String>, Error> {
         let mut paths = repo_untracked(&self.root)?;
         for (repo, prefix) in &self.nested {
             for p in repo_untracked(repo)? {
@@ -210,7 +207,7 @@ impl GitPort for GitAdapter {
         Ok(paths)
     }
 
-    fn read_file(&self, path: &str) -> Result<Option<String>, String> {
+    fn read_file(&self, path: &str) -> Result<Option<String>, Error> {
         let full = self.root_path.join(path);
         match std::fs::metadata(&full) {
             Ok(meta) if meta.len() > READ_CAP => return Ok(None),
@@ -228,6 +225,7 @@ impl GitPort for GitAdapter {
 mod tests {
     use super::*;
     use crate::core::domain::diff;
+    use pretty_assertions::assert_eq;
     use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) {
@@ -337,5 +335,75 @@ mod tests {
         let nested = files.iter().find(|f| f.path == "foo/bar/file.txt").unwrap();
         assert_eq!(nested.new_content(), vec!["new"]);
         assert_eq!(nested.old_content(), vec!["old"]);
+    }
+
+    #[test]
+    fn nested_repo_at_arbitrary_depth_is_aggregated() {
+        let dir = temp_repo();
+        let root = dir.path();
+        std::fs::write(root.join("root.txt"), "root\n").unwrap();
+        git(root, &["add", "root.txt"]);
+        git(root, &["commit", "-qm", "root"]);
+        std::fs::write(root.join("root.txt"), "root changed\n").unwrap();
+
+        // Three levels below the root, inside an unignored directory.
+        let deep = root.join("a/b/c");
+        std::fs::create_dir_all(&deep).unwrap();
+        init_repo(&deep);
+        std::fs::write(deep.join("deep.txt"), "old\n").unwrap();
+        git(&deep, &["add", "."]);
+        git(&deep, &["commit", "-qm", "init"]);
+        std::fs::write(deep.join("deep.txt"), "new\n").unwrap();
+
+        let adapter = GitAdapter::discover(root.to_str().unwrap()).unwrap();
+        let files = diff::parse_diff(&adapter.changed_diff().unwrap());
+        let mut paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        paths.sort();
+        assert_eq!(paths, vec!["a/b/c/deep.txt", "root.txt"]);
+        // Untracked and tracked lists carry the same root-relative prefix.
+        assert_eq!(adapter.untracked().unwrap(), Vec::<String>::new());
+        let tracked = adapter.tracked_files().unwrap();
+        assert!(tracked.contains(&"a/b/c/deep.txt".to_string()));
+    }
+
+    #[test]
+    fn changed_diff_paths_stay_relative_in_subdirectories() {
+        let dir = temp_repo();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/lib.rs"), "fn a() {}\n").unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "init"]);
+        std::fs::write(root.join("src/lib.rs"), "fn a() { changed }\n").unwrap();
+
+        let adapter = GitAdapter::discover(root.to_str().unwrap()).unwrap();
+        let files = diff::parse_diff(&adapter.changed_diff().unwrap());
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, "src/lib.rs");
+        // read_file resolves the same root-relative path.
+        assert!(adapter.read_file("src/lib.rs").unwrap().is_some());
+    }
+
+    #[test]
+    fn staged_and_unstaged_changes_combine() {
+        let dir = temp_repo();
+        let root = dir.path();
+        // Stage one change…
+        std::fs::write(root.join("a.rs"), "fn main() {\n    staged();\n}\n").unwrap();
+        git(root, &["add", "a.rs"]);
+        // …and leave a further unstaged change on top of it.
+        std::fs::write(
+            root.join("a.rs"),
+            "fn main() {\n    staged();\n    unstaged();\n}\n",
+        )
+        .unwrap();
+
+        let adapter = GitAdapter::discover(root.to_str().unwrap()).unwrap();
+        let files = diff::parse_diff(&adapter.changed_diff().unwrap());
+        assert_eq!(files.len(), 1);
+        assert_eq!(
+            files[0].new_content(),
+            vec!["fn main() {", "    staged();", "    unstaged();", "}"]
+        );
     }
 }

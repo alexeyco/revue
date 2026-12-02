@@ -23,6 +23,8 @@ npx --yes prettier@3.9.6 --check "**/*.md"
 
 CI runs the Rust checks on Ubuntu and macOS for every pull request, plus the Markdown formatting and PR title checks. These must pass before a PR can merge. A first-time contributor's run waits for a maintainer to approve it, so run them locally too.
 
+Criterion benchmarks (`cargo bench`, `benches/lexer.rs`) cover the lexer. They are not a CI gate; run them when touching the lexer or the wrap path.
+
 Format Markdown with `npx --yes prettier@3.9.6 --write "**/*.md"`; CI enforces the formatting check.
 
 ## Commits and branches

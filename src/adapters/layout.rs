@@ -89,6 +89,12 @@ impl LayoutAdapter {
     }
 }
 
+impl Default for LayoutAdapter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl LayoutPort for LayoutAdapter {
     fn command_char(&mut self, typed: char) -> Option<char> {
         self.map()?.get(&typed).copied()
@@ -157,6 +163,7 @@ unsafe fn translate(layout: *const u8, code: u16, modifiers: u32) -> Option<char
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pretty_assertions::assert_eq;
 
     /// Live TIS check; run single-threaded so TIS is called on the main thread:
     /// `cargo test --lib layout -- --ignored --test-threads=1`.

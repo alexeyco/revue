@@ -1,6 +1,8 @@
 //! Icon glyph sets: Nerd Font and a plain-Unicode fallback. Pure
 //! data — the detection of which set to use lives in an adapter.
 
+use super::filetype::{self, Lang};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconSet {
     Nerd,
@@ -12,7 +14,7 @@ impl IconSet {
     pub fn file(self, path: &str) -> &'static str {
         match self {
             IconSet::Unicode => "\u{25AA}", // ▪
-            IconSet::Nerd => nerd_file(path),
+            IconSet::Nerd => nerd_file(filetype::from_path(path)),
         }
     }
 
@@ -77,57 +79,47 @@ impl IconSet {
     }
 }
 
-fn nerd_file(path: &str) -> &'static str {
-    let base = path.rsplit('/').next().unwrap_or(path).to_lowercase();
-    if base == "dockerfile" {
-        return "\u{E7B0}"; //
-    }
-    if base == "makefile" || base == "gnumakefile" {
-        return "\u{E673}"; //
-    }
-    if base == ".gitignore" || base == ".gitattributes" {
-        return "\u{E702}"; //
-    }
-    let ext = base.rsplit('.').next().unwrap_or("");
-    match ext {
-        "rs" => "\u{E7A8}",                                            //
-        "lua" => "\u{E620}",                                           //
-        "md" | "markdown" => "\u{E73E}",                               //
-        "toml" => "\u{E615}",                                          //
-        "json" => "\u{E60B}",                                          //
-        "yaml" | "yml" => "\u{E615}",                                  //
-        "sh" | "bash" | "zsh" | "fish" => "\u{E795}",                  //
-        "js" | "mjs" | "cjs" => "\u{E74E}",                            //
-        "jsx" => "\u{E7BA}",                                           //
-        "ts" => "\u{E628}",                                            //
-        "tsx" => "\u{E7BA}",                                           //
-        "py" => "\u{E73C}",                                            //
-        "go" => "\u{E627}",                                            //
-        "rb" => "\u{E739}",                                            //
-        "java" => "\u{E738}",                                          //
-        "kt" => "\u{E634}",                                            //
-        "swift" => "\u{E755}",                                         //
-        "c" | "h" => "\u{E61E}",                                       //
-        "cpp" | "hpp" | "cc" => "\u{E61D}",                            //
-        "cs" => "\u{F81A}",                                            //
-        "php" => "\u{E73D}",                                           //
-        "html" => "\u{E736}",                                          //
-        "css" | "scss" => "\u{E749}",                                  //
-        "xml" => "\u{E619}",                                           //
-        "sql" => "\u{E706}",                                           //
-        "vim" => "\u{E62B}",                                           //
-        "hs" => "\u{E777}",                                            //
-        "ex" | "exs" => "\u{E62D}",                                    //
-        "erl" => "\u{E7B1}",                                           //
-        "dart" => "\u{E798}",                                          //
-        "r" => "\u{FCD2}",                                             //
-        "scala" => "\u{E737}",                                         //
-        "tf" | "hcl" => "\u{F106}",                                    //
-        "lock" => "\u{F023}",                                          //
-        "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" => "\u{F1C5}", //
-        "pdf" => "\u{F1C1}",                                           //
-        "zip" | "tar" | "gz" => "\u{F1C6}",                            //
-        _ => "\u{F016}",                                               //
+fn nerd_file(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Rust => "\u{E7A8}",              //
+        Lang::Lua => "\u{E620}",               //
+        Lang::Markdown => "\u{E73E}",          //
+        Lang::Toml | Lang::Yaml => "\u{E615}", //
+        Lang::Json => "\u{E60B}",              //
+        Lang::Shell => "\u{E795}",             //
+        Lang::JavaScript => "\u{E74E}",        //
+        Lang::Jsx | Lang::Tsx => "\u{E7BA}",   //
+        Lang::TypeScript => "\u{E628}",        //
+        Lang::Python => "\u{E73C}",            //
+        Lang::Go => "\u{E627}",                //
+        Lang::Ruby => "\u{E739}",              //
+        Lang::Java => "\u{E738}",              //
+        Lang::Kotlin => "\u{E634}",            //
+        Lang::Swift => "\u{E755}",             //
+        Lang::C => "\u{E61E}",                 //
+        Lang::Cpp => "\u{E61D}",               //
+        Lang::CSharp => "\u{F81A}",            //
+        Lang::Php => "\u{E73D}",               //
+        Lang::Markup => "\u{E736}",            //
+        Lang::Css => "\u{E749}",               //
+        Lang::Xml => "\u{E619}",               //
+        Lang::Sql => "\u{E706}",               //
+        Lang::Vim => "\u{E62B}",               //
+        Lang::Haskell => "\u{E777}",           //
+        Lang::Elixir => "\u{E62D}",            //
+        Lang::Erlang => "\u{E7B1}",            //
+        Lang::Dart => "\u{E798}",              //
+        Lang::R => "\u{FCD2}",                 //
+        Lang::Scala => "\u{E737}",             //
+        Lang::Terraform => "\u{F106}",         //
+        Lang::Lock => "\u{F023}",              //
+        Lang::Image | Lang::Svg => "\u{F1C5}", //
+        Lang::Pdf => "\u{F1C1}",               //
+        Lang::Archive => "\u{F1C6}",           //
+        Lang::Docker => "\u{E7B0}",            //
+        Lang::Make => "\u{E673}",              //
+        Lang::Git => "\u{E702}",               //
+        _ => "\u{F016}",                       //
     }
 }
 
