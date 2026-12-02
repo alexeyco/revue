@@ -16,6 +16,7 @@ First release: the revue plugin for Rex.
 - Reviewed marking (`Space` toggles; marking advances to the next file), a hide-reviewed filter (`F`), and a centered review-complete prompt.
 - Transparent statusline with the mode, `F`/`f`/`w` toggle indicators, counts, and a sectioned `?` cheat sheet.
 - One-message delivery to the origin agent on close (`q` sends, `ctrl+c` discards).
+- Command keys work in any keyboard layout: unbound characters resolve to the physical key's US command via macOS TIS; note text is typed as-is.
 - Nested repositories: changes inside ignored sub-repositories are aggregated with root-relative paths.
 - Adaptive light/dark scheme and Nerd Font icons with a Unicode fallback.
 - `install.sh` and a release workflow building macOS binaries on a `v*` tag.

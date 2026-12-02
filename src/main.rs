@@ -48,6 +48,7 @@ fn main() -> ExitCode {
         session,
         icons,
         Box::new(adapters::syntax::SyntaxAdapter::new()),
+        Box::new(adapters::layout::LayoutAdapter::new()),
         scheme,
     );
     match tui.run() {

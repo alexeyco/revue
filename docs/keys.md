@@ -1,6 +1,6 @@
 # Keymap
 
-Every bound key. Cursor movement is arrows-only; out-of-scope features stay unbound. See [constraints](constraints.md).
+Every bound key. Cursor movement is arrows-only; out-of-scope features stay unbound. Commands follow the physical key, so any keyboard layout works; note text is typed as-is. See [constraints](constraints.md).
 
 ## Navigation
 

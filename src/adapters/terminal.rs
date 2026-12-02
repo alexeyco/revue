@@ -17,7 +17,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 
-use crate::core::application::ports::SyntaxPort;
+use crate::core::application::ports::{LayoutPort, SyntaxPort};
 use crate::core::application::session::Session;
 use crate::core::domain::annotation::Kind;
 use crate::core::domain::diff::LineKind;
@@ -170,6 +170,7 @@ pub struct Tui {
     icons: IconSet,
     pal: Palette,
     syntax: Box<dyn SyntaxPort>,
+    layout: Box<dyn LayoutPort>,
     highlighted: Vec<Vec<(Role, String)>>,
     hl_key: Option<(String, u64)>,
     tree_rows: Vec<TreeRow>,
@@ -193,6 +194,7 @@ impl Tui {
         session: Session,
         icons: IconSet,
         syntax: Box<dyn SyntaxPort>,
+        layout: Box<dyn LayoutPort>,
         scheme: Scheme,
     ) -> Self {
         let mut tui = Self {
@@ -200,6 +202,7 @@ impl Tui {
             icons,
             pal: palette(scheme),
             syntax,
+            layout,
             highlighted: Vec::new(),
             hl_key: None,
             tree_rows: Vec::new(),
@@ -326,8 +329,27 @@ impl Tui {
         }
     }
 
-    /// Returns Some(exit) when the review should end.
+    /// Returns Some(exit) when the review should end. A key unbound as typed
+    /// retries on the physical key's US command character, so the keymap works
+    /// in any keyboard layout; note text is never normalized.
     fn on_key(&mut self, key: KeyEvent) -> Option<Exit> {
+        if let Some(exit) = self.dispatch(key) {
+            return Some(exit);
+        }
+        if (self.editor.is_none() || key.modifiers.contains(KeyModifiers::CONTROL))
+            && let KeyCode::Char(c) = key.code
+            && let Some(us) = self.layout.command_char(c)
+            && us != c
+        {
+            return self.dispatch(KeyEvent {
+                code: KeyCode::Char(us),
+                ..key
+            });
+        }
+        None
+    }
+
+    fn dispatch(&mut self, key: KeyEvent) -> Option<Exit> {
         // Global quit keys.
         if key.code == KeyCode::Char('q')
             && self.editor.is_none()
@@ -363,7 +385,9 @@ impl Tui {
                 KeyCode::Backspace => {
                     ed.text.pop();
                 }
-                KeyCode::Char(c) => ed.text.push(c),
+                KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    ed.text.push(c);
+                }
                 _ => {}
             }
             return None;
@@ -1417,11 +1441,22 @@ fn role_color(role: Role, text: Color) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::application::ports::{MockGitPort, MockSyntaxPort};
+    use crate::core::application::ports::{MockGitPort, MockLayoutPort, MockSyntaxPort};
     use ratatui::backend::TestBackend;
+
+    /// A layout that normalizes nothing (US-layout behavior).
+    fn passthrough_layout() -> MockLayoutPort {
+        let mut layout = MockLayoutPort::new();
+        layout.expect_command_char().returning(|_| None);
+        layout
+    }
 
     /// A Tui over one untracked (all-added) file with a note on line 2.
     fn tui_with_note(scheme: Scheme) -> Tui {
+        tui_with_note_layout(scheme, Box::new(passthrough_layout()))
+    }
+
+    fn tui_with_note_layout(scheme: Scheme, layout: Box<dyn LayoutPort>) -> Tui {
         let mut git = MockGitPort::new();
         git.expect_root().returning(|| Ok("/repo".into()));
         git.expect_changed_diff().returning(|| Ok(String::new()));
@@ -1434,7 +1469,7 @@ mod tests {
         session.annotate_line("a.txt", 2, Kind::Added, "note");
         let mut syntax = MockSyntaxPort::new();
         syntax.expect_highlight().returning(|_, _| vec![]);
-        let mut tui = Tui::new(session, IconSet::Unicode, Box::new(syntax), scheme);
+        let mut tui = Tui::new(session, IconSet::Unicode, Box::new(syntax), layout, scheme);
         tui.show_tree = false;
         tui.pane = Pane::Diff;
         tui.cursor = 0;
@@ -1520,7 +1555,13 @@ mod tests {
             session.annotate_line("a.rs", 1, Kind::Context, "note");
             let mut syntax = MockSyntaxPort::new();
             syntax.expect_highlight().returning(|_, _| vec![]);
-            let mut tui = Tui::new(session, IconSet::Unicode, Box::new(syntax), scheme);
+            let mut tui = Tui::new(
+                session,
+                IconSet::Unicode,
+                Box::new(syntax),
+                Box::new(passthrough_layout()),
+                scheme,
+            );
             tui.show_tree = false;
             tui.pane = Pane::Diff;
             tui.cursor = 1;
@@ -1627,7 +1668,13 @@ mod tests {
         let session = Session::open(Box::new(git)).unwrap();
         let mut syntax = MockSyntaxPort::new();
         syntax.expect_highlight().returning(|_, _| vec![]);
-        let mut tui = Tui::new(session, IconSet::Unicode, Box::new(syntax), Scheme::Light);
+        let mut tui = Tui::new(
+            session,
+            IconSet::Unicode,
+            Box::new(syntax),
+            Box::new(passthrough_layout()),
+            Scheme::Light,
+        );
         tui.show_tree = false;
         tui.pane = Pane::Diff;
         tui.cursor = 40; // scrolled well past the first screen
@@ -1662,7 +1709,13 @@ mod tests {
         let session = Session::open(Box::new(git)).unwrap();
         let mut syntax = MockSyntaxPort::new();
         syntax.expect_highlight().returning(|_, _| vec![]);
-        let mut tui = Tui::new(session, IconSet::Unicode, Box::new(syntax), Scheme::Light);
+        let mut tui = Tui::new(
+            session,
+            IconSet::Unicode,
+            Box::new(syntax),
+            Box::new(passthrough_layout()),
+            Scheme::Light,
+        );
         tui.session.set_mode(FilterMode::All);
         tui.rebuild_tree();
         // Width accounts for the 1500-line file up front, not lazily on selection.
@@ -1684,7 +1737,13 @@ mod tests {
         let session = Session::open(Box::new(git)).unwrap();
         let mut syntax = MockSyntaxPort::new();
         syntax.expect_highlight().returning(|_, _| vec![]);
-        let mut tui = Tui::new(session, IconSet::Unicode, Box::new(syntax), Scheme::Light);
+        let mut tui = Tui::new(
+            session,
+            IconSet::Unicode,
+            Box::new(syntax),
+            Box::new(passthrough_layout()),
+            Scheme::Light,
+        );
         tui.pane = Pane::Tree;
         tui.file_idx = 0;
         assert_eq!(tui.selected_file(), Some("a.txt"));
@@ -1703,7 +1762,13 @@ mod tests {
         let session = Session::open(Box::new(git)).unwrap();
         let mut syntax = MockSyntaxPort::new();
         syntax.expect_highlight().returning(|_, _| vec![]);
-        let mut tui = Tui::new(session, IconSet::Unicode, Box::new(syntax), Scheme::Light);
+        let mut tui = Tui::new(
+            session,
+            IconSet::Unicode,
+            Box::new(syntax),
+            Box::new(passthrough_layout()),
+            Scheme::Light,
+        );
         tui.pane = Pane::Tree;
         tui.on_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
         assert_eq!(tui.selected_file(), Some("b.txt"));
@@ -1729,7 +1794,13 @@ mod tests {
         let session = Session::open(Box::new(git)).unwrap();
         let mut syntax = MockSyntaxPort::new();
         syntax.expect_highlight().returning(|_, _| vec![]);
-        let mut tui = Tui::new(session, IconSet::Unicode, Box::new(syntax), Scheme::Light);
+        let mut tui = Tui::new(
+            session,
+            IconSet::Unicode,
+            Box::new(syntax),
+            Box::new(passthrough_layout()),
+            Scheme::Light,
+        );
         tui.pane = Pane::Diff;
         let key = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
         // Two hunks start at rows 1 and 5.
@@ -1786,5 +1857,66 @@ mod tests {
         // First key row ("Up / Down") sits under the Navigation header.
         assert_eq!(buf[(17, 4)].fg, pal.gray);
         assert_eq!(buf[(27, 4)].fg, pal.text);
+    }
+
+    /// A Cyrillic (ЙЦУКЕН) layout: physical-key equivalents as TIS resolves them.
+    fn cyrillic_layout() -> MockLayoutPort {
+        let mut layout = MockLayoutPort::new();
+        layout.expect_command_char().returning(|c| match c {
+            'ф' => Some('a'),
+            'й' => Some('q'),
+            'Б' => Some('<'),
+            '"' => Some('@'),
+            _ => None,
+        });
+        layout
+    }
+
+    #[test]
+    fn commands_work_in_other_layouts() {
+        let mut tui = tui_with_note_layout(Scheme::Light, Box::new(cyrillic_layout()));
+        let key = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        // ф is the physical `a` key: the line editor opens.
+        tui.on_key(key('ф'));
+        assert!(tui.editor.is_some());
+        // Note text stays as typed: Cyrillic is not normalized.
+        tui.on_key(key('й'));
+        assert_eq!(tui.editor.as_ref().unwrap().text, "й");
+        tui.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        // " is the physical shift+2 (@) key: the annotation list opens.
+        tui.on_key(key('"'));
+        assert!(tui.list_open);
+        tui.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        // Б is the physical shift+, (<) key: the explorer narrows.
+        let width = tui.tree_width;
+        tui.on_key(key('Б'));
+        assert_eq!(tui.tree_width, width - 2);
+        // й is the physical `q` key: quit and send.
+        assert!(tui.on_key(key('й')).unwrap().send);
+    }
+
+    #[test]
+    fn bound_ascii_keys_dispatch_as_typed_in_any_layout() {
+        // '?' stays help even when the layout places it on another physical key.
+        let mut layout = MockLayoutPort::new();
+        layout
+            .expect_command_char()
+            .returning(|c| (c == '?').then_some('&'));
+        let mut tui = tui_with_note_layout(Scheme::Light, Box::new(layout));
+        tui.on_key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
+        assert!(tui.help_open);
+    }
+
+    #[test]
+    fn ctrl_c_discards_in_other_layouts() {
+        let mut layout = MockLayoutPort::new();
+        layout
+            .expect_command_char()
+            .returning(|c| (c == 'с').then_some('c'));
+        let mut tui = tui_with_note_layout(Scheme::Light, Box::new(layout));
+        let exit = tui
+            .on_key(KeyEvent::new(KeyCode::Char('с'), KeyModifiers::CONTROL))
+            .unwrap();
+        assert!(!exit.send);
     }
 }

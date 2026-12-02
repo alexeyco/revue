@@ -16,6 +16,7 @@ If a scenario and the implementation disagree, the implementation is wrong.
 8. [Leaving and delivery](08-delivery.md) — exit keys, wrapper delivery.
 9. [Message format](09-message-format.md) — the exact delivered text.
 10. [Install](10-install.md) — install script, binary resolution, releases.
+11. [Keyboard layout](11-keyboard.md) — physical-key commands in any layout, raw note text.
 
 ## Out of scope
 

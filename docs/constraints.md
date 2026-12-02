@@ -39,4 +39,5 @@ Exact values binding every requirement. The scenario specs in [spec/](spec/) ref
 ## Keymap
 
 - Cursor movement is arrows-only; no vim letter motions.
+- Commands follow the physical key in any keyboard layout: a character unbound as typed resolves to the US-layout command on the same key via macOS TIS; note text is typed as-is.
 - Out-of-scope features stay unbound; the footer never teaches an unbound key.

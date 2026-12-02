@@ -25,3 +25,11 @@ pub trait SyntaxPort {
     /// unknown extensions use a generic lexer; oversized files yield `Plain`.
     fn highlight(&self, path: &str, lines: &[String]) -> Vec<Vec<(Role, String)>>;
 }
+
+/// Keyboard-layout normalization: the command character on the same physical
+/// key in the US layout, for a character typed in the active layout.
+#[cfg_attr(test, mockall::automock)]
+pub trait LayoutPort {
+    /// `None` when the active layout gives no physical-key equivalent.
+    fn command_char(&mut self, typed: char) -> Option<char>;
+}
