@@ -155,6 +155,18 @@ impl Session {
         }
     }
 
+    /// Load every `all`-mode file's content up front so the gutter width can be
+    /// computed once per mode and stay stable while navigating between files.
+    pub fn ensure_all_loaded(&mut self) {
+        if self.mode != FilterMode::All {
+            return;
+        }
+        let paths: Vec<String> = self.files.iter().map(|f| f.path.clone()).collect();
+        for path in paths {
+            self.ensure_loaded(&path);
+        }
+    }
+
     pub fn file(&self, path: &str) -> Option<&DiffFile> {
         self.files.iter().find(|f| f.path == path)
     }

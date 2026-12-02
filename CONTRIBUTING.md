@@ -7,7 +7,7 @@ Read the [Code of Conduct](CODE_OF_CONDUCT.md) too. It's short, and it covers AI
 ## Setup
 
 - Install [rustup](https://rustup.rs); the pinned toolchain comes from `rust-toolchain.toml` on first build.
-- Revue is Rust + Lua. The Lua side and its tooling are still being set up; this page grows as they land.
+- Revue is Rust + Lua. The Lua glue needs no build; `rex config check` validates it after install.
 
 ## Checks
 
@@ -21,7 +21,7 @@ cargo build --release --locked
 npx --yes prettier@3.9.6 --check "**/*.md"
 ```
 
-CI runs the Rust checks on Ubuntu and macOS for every pull request, plus the Markdown formatting and PR title checks. These must pass before a PR can merge. A first-time contributor's run waits for a maintainer to approve it, so run them locally too. The Rust checks activate once `Cargo.toml` lands; until then CI checks Markdown formatting and the PR title only.
+CI runs the Rust checks on Ubuntu and macOS for every pull request, plus the Markdown formatting and PR title checks. These must pass before a PR can merge. A first-time contributor's run waits for a maintainer to approve it, so run them locally too.
 
 Format Markdown with `npx --yes prettier@3.9.6 --write "**/*.md"`; CI enforces the formatting check.
 

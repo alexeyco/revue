@@ -1,0 +1,84 @@
+# Diff view
+
+## Purpose
+
+Render the selected file with full context, syntax highlighting, and color-only change marking. See [constraints](../constraints.md) and [glossary](../glossary.md).
+
+## Requirements
+
+### Single line number
+
+The TUI SHALL show one right-aligned line number per row: the new side for added/context, the old side for removed.
+
+#### Gutter width
+
+- **WHEN** the diff is drawn
+- **THEN** the number column width is `max(3, digits of the longest displayed file's line count)`, stable across files
+- **AND** the column runs the full pane height without reaching the statusline
+
+### Color-only change marking
+
+The TUI SHALL mark added/removed lines by tint alone, never by `+`/`-` signs or `@@` headers.
+
+#### Added and removed
+
+- **WHEN** a line is added or removed
+- **THEN** it carries a full-width line tint plus a distinct gutter tint (green / red)
+- **AND** removed lines' syntax is dimmed
+
+#### Context
+
+- **WHEN** a line is unchanged
+- **THEN** it stays transparent (no line or gutter tint)
+
+### Syntax highlighting
+
+The TUI SHALL highlight syntax with a fast ported line lexer, using terminal ANSI role colors.
+
+#### Roles
+
+- **WHEN** a line is highlighted
+- **THEN** keywords, strings, numbers, keys, and comments take terminal ANSI colors that follow the user's palette
+
+#### Large or unknown files
+
+- **WHEN** a file is over 5000 lines or has an unknown type
+- **THEN** it renders unhighlighted
+
+### Cursor
+
+The TUI SHALL mark the cursor line with a full-row context-dependent backing.
+
+#### Context-dependent tint
+
+- **WHEN** the cursor is on a line
+- **THEN** the backing is neutral on context, darker green on added, darker red on removed
+
+### Word wrap
+
+The TUI SHALL wrap long lines at word boundaries, on by default, toggled with `w`.
+
+#### Wrapping
+
+- **WHEN** wrap is on and a line exceeds the content width
+- **THEN** it wraps at word boundaries (over-long words hard-split)
+- **AND** continuation rows keep the gutter and line tint continuous, with an empty number
+
+### Scrolling
+
+The TUI SHALL scroll and move the cursor in visual rows so the cursor never drifts off-screen.
+
+#### Long files
+
+- **WHEN** navigating a file taller than the pane
+- **THEN** the view follows the cursor in visual rows
+- **AND** the expanded rows are cached, so cursor moves reuse them instead of re-wrapping the file
+
+### Empty diff
+
+The TUI SHALL show a placeholder when the selected file has no lines.
+
+#### No changes
+
+- **WHEN** the selected file has no lines in the current mode
+- **THEN** the diff says `No changes in this mode`

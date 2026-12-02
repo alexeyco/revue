@@ -185,6 +185,7 @@ pub struct Tui {
     list_open: bool,
     list_idx: usize,
     help_open: bool,
+    diff_cache: Option<(DiffKey, Vec<VisualRow>, Vec<DiffMeta>)>,
 }
 
 impl Tui {
@@ -214,6 +215,7 @@ impl Tui {
             list_open: false,
             list_idx: 0,
             help_open: false,
+            diff_cache: None,
         };
         tui.rebuild_tree();
         tui
@@ -233,6 +235,7 @@ impl Tui {
         if self.file_idx >= self.file_order.len() {
             self.file_idx = self.file_order.len().saturating_sub(1);
         }
+        self.session.ensure_all_loaded();
         self.refresh_num_width();
         self.load_selected();
     }
@@ -257,7 +260,6 @@ impl Tui {
     fn load_selected(&mut self) {
         if let Some(path) = self.selected_file().map(|s| s.to_string()) {
             self.session.ensure_loaded(&path);
-            self.refresh_num_width();
             let key = (path.clone(), self.session.version);
             if self.hl_key.as_ref() != Some(&key) {
                 let lines: Vec<String> = self.diff_lines().iter().map(|l| l.text.clone()).collect();
@@ -444,10 +446,10 @@ impl Tui {
                     let hidden = self.session.hide_reviewed;
                     self.session.mark_reviewed(&file);
                     self.rebuild_tree();
-                    // In the diff pane, advance to the next visible file from its
-                    // top; if the mark hid the current one, the next is already at
-                    // the same index after the rebuild.
-                    if self.pane == Pane::Diff && !self.files().is_empty() {
+                    // Advance to the next visible file from its top in either
+                    // pane; if the mark hid the current one, the next is already
+                    // at the same index after the rebuild.
+                    if !self.files().is_empty() {
                         if !hidden {
                             let n = self.files().len();
                             self.file_idx = (self.file_idx + 1).min(n - 1);
@@ -560,7 +562,7 @@ impl Tui {
         self.list_open = false;
     }
 
-    fn draw(&self, f: &mut ratatui::Frame) {
+    fn draw(&mut self, f: &mut ratatui::Frame) {
         let area = f.area();
         let rows = Layout::default()
             .direction(Direction::Vertical)
@@ -722,41 +724,43 @@ impl Tui {
         );
     }
 
-    fn draw_diff(&self, f: &mut ratatui::Frame, area: Rect) {
-        use unicode_width::UnicodeWidthStr;
-        let focused = self.pane == Pane::Diff;
-        let inner = area;
-
-        let lines = self.diff_lines();
-        if lines.is_empty() {
-            if self.done_reviewing() {
-                self.draw_done(f, inner);
-            } else {
-                f.render_widget(Paragraph::new("No changes in this mode"), inner);
-            }
-            return;
+    /// Cache key for the expanded diff rows (content, layout, notes, editor).
+    fn diff_key(&self, width: u16) -> DiffKey {
+        let file = self.selected_file().unwrap_or("").to_string();
+        let notes = self
+            .session
+            .annotations
+            .ordered()
+            .iter()
+            .filter(|a| a.file == file && a.line != 0)
+            .map(|a| (a.line, a.kind, a.text.clone()))
+            .collect();
+        let editor = self.editor.as_ref().and_then(|ed| {
+            (ed.line != 0 && ed.file == file).then(|| (ed.line, ed.kind, ed.text.clone()))
+        });
+        DiffKey {
+            file,
+            version: self.session.version,
+            wrap: self.wrap,
+            width,
+            nw: self.num_width,
+            notes,
+            editor,
         }
-        let height = inner.height as usize;
+    }
+
+    /// Expand logical lines into visual rows (wrap), tagging each with its
+    /// logical line so scrolling and the cursor operate in visual rows.
+    fn build_diff_rows(&self, width: u16) -> (Vec<VisualRow>, Vec<DiffMeta>) {
+        use unicode_width::UnicodeWidthStr;
+        let lines = self.diff_lines();
         let nw = self.num_width;
-        let gw = nw + 2; // left thread + number + separator
-        let avail = (inner.width as usize).saturating_sub(gw);
-        // Notes hang off the code text's left edge via a hook-arrow glyph.
+        let gw = nw + 2;
+        let avail = (width as usize).saturating_sub(gw);
         let hook = "\u{21B3}"; // ↳
         let note_pre = gw + hook.width() + 1;
-        let note_avail = (inner.width as usize).saturating_sub(note_pre).max(1);
-
-        struct Meta {
-            line_bg: Option<Color>,
-            gut_bg: Option<Color>,
-            sel: Color,
-            num_s: String,
-            num_color: Color,
-            thread: bool,
-            dim: bool,
-        }
-        // Expand logical lines into visual rows (wrap), tagging each with its
-        // logical line so scrolling and the cursor operate in visual rows.
-        let mut meta: Vec<Meta> = Vec::new();
+        let note_avail = (width as usize).saturating_sub(note_pre).max(1);
+        let mut meta: Vec<DiffMeta> = Vec::new();
         let mut vrows: Vec<VisualRow> = Vec::new();
         for (i, dl) in lines.iter().enumerate() {
             let target = self.line_target(dl);
@@ -780,7 +784,6 @@ impl Tui {
                 saved
             };
             let has_ann = ann.is_some();
-            // The note row shares the target line's tint so they read as linked.
             let (line_bg, gut_bg) = match dl.kind {
                 LineKind::Added => (Some(self.pal.added_bg), Some(self.pal.added_gut)),
                 LineKind::Removed => (Some(self.pal.removed_bg), Some(self.pal.removed_gut)),
@@ -820,7 +823,7 @@ impl Tui {
                     vrows.push((i, r == 0, true, editing && r + 1 == n, row));
                 }
             }
-            meta.push(Meta {
+            meta.push(DiffMeta {
                 line_bg,
                 gut_bg,
                 sel: match dl.kind {
@@ -834,6 +837,41 @@ impl Tui {
                 dim: dl.kind == LineKind::Removed,
             });
         }
+        (vrows, meta)
+    }
+
+    fn draw_diff(&mut self, f: &mut ratatui::Frame, area: Rect) {
+        use unicode_width::UnicodeWidthStr;
+        let focused = self.pane == Pane::Diff;
+        let inner = area;
+
+        let lines = self.diff_lines();
+        if lines.is_empty() {
+            if self.done_reviewing() {
+                self.draw_done(f, inner);
+            } else {
+                f.render_widget(Paragraph::new("No changes in this mode"), inner);
+            }
+            return;
+        }
+        let height = inner.height as usize;
+        let nw = self.num_width;
+        let gw = nw + 2; // left thread + number + separator
+        // Notes hang off the code text's left edge via a hook-arrow glyph.
+        let hook = "\u{21B3}"; // ↳
+        // Rebuild the expanded rows only when content/layout/notes change;
+        // cursor moves reuse the cache so scrolling large files stays cheap.
+        let key = self.diff_key(inner.width);
+        if self
+            .diff_cache
+            .as_ref()
+            .map(|(k, _, _)| k != &key)
+            .unwrap_or(true)
+        {
+            let (vrows, meta) = self.build_diff_rows(inner.width);
+            self.diff_cache = Some((key, vrows, meta));
+        }
+        let (_, vrows, meta) = self.diff_cache.as_ref().unwrap();
 
         let cursor_v = vrows
             .iter()
@@ -1191,6 +1229,30 @@ impl Tui {
     }
 }
 
+/// Per-logical-line rendering metadata for the diff pane.
+struct DiffMeta {
+    line_bg: Option<Color>,
+    gut_bg: Option<Color>,
+    sel: Color,
+    num_s: String,
+    num_color: Color,
+    thread: bool,
+    dim: bool,
+}
+
+/// Cache key for the expanded diff rows: rebuild only when these change, so
+/// navigating (cursor moves) reuses the rows instead of re-wrapping the file.
+#[derive(PartialEq)]
+struct DiffKey {
+    file: String,
+    version: u64,
+    wrap: bool,
+    width: u16,
+    nw: usize,
+    notes: Vec<(usize, Kind, String)>,
+    editor: Option<(usize, Kind, String)>,
+}
+
 /// A visual diff row: (logical line, first row of line, is note, shows the
 /// editor caret, content spans).
 type VisualRow = (usize, bool, bool, bool, Vec<(Color, String)>);
@@ -1318,7 +1380,7 @@ mod tests {
     #[test]
     fn note_row_mirrors_code_row_tints() {
         for scheme in [Scheme::Dark, Scheme::Light] {
-            let tui = tui_with_note(scheme);
+            let mut tui = tui_with_note(scheme);
             let pal = palette(scheme);
             let mut terminal = Terminal::new(TestBackend::new(40, 10)).unwrap();
             terminal.draw(|f| tui.draw(f)).unwrap();
@@ -1516,5 +1578,53 @@ mod tests {
         tui.open_line_editor();
         terminal.draw(|f| tui.draw(f)).unwrap();
         assert_eq!(before, top(&terminal), "opening the editor must not scroll");
+    }
+
+    #[test]
+    fn gutter_width_stable_across_files_in_all_mode() {
+        let mut git = MockGitPort::new();
+        git.expect_root().returning(|| Ok("/repo".into()));
+        git.expect_changed_diff().returning(|| Ok(String::new()));
+        git.expect_untracked().returning(|| Ok(vec![]));
+        git.expect_tracked_files()
+            .returning(|| Ok(vec!["big.rs".into(), "small.rs".into()]));
+        git.expect_read_file().returning(|p| {
+            if p == "big.rs" {
+                Ok(Some((1..=1500).map(|i| format!("line {i}\n")).collect()))
+            } else {
+                Ok(Some("a\nb\nc\n".into()))
+            }
+        });
+        let session = Session::open(Box::new(git)).unwrap();
+        let mut syntax = MockSyntaxPort::new();
+        syntax.expect_highlight().returning(|_, _| vec![]);
+        let mut tui = Tui::new(session, IconSet::Unicode, Box::new(syntax), Scheme::Light);
+        tui.session.set_mode(FilterMode::All);
+        tui.rebuild_tree();
+        // Width accounts for the 1500-line file up front, not lazily on selection.
+        assert_eq!(tui.num_width, 4);
+        // Selecting the small file must not shrink the gutter.
+        tui.file_idx = 1;
+        tui.load_selected();
+        assert_eq!(tui.num_width, 4);
+    }
+
+    #[test]
+    fn space_advances_file_in_tree_pane() {
+        let mut git = MockGitPort::new();
+        git.expect_root().returning(|| Ok("/repo".into()));
+        git.expect_changed_diff().returning(|| Ok(String::new()));
+        git.expect_untracked()
+            .returning(|| Ok(vec!["a.txt".into(), "b.txt".into()]));
+        git.expect_read_file().returning(|_| Ok(Some("x\n".into())));
+        let session = Session::open(Box::new(git)).unwrap();
+        let mut syntax = MockSyntaxPort::new();
+        syntax.expect_highlight().returning(|_, _| vec![]);
+        let mut tui = Tui::new(session, IconSet::Unicode, Box::new(syntax), Scheme::Light);
+        tui.pane = Pane::Tree;
+        tui.file_idx = 0;
+        assert_eq!(tui.selected_file(), Some("a.txt"));
+        tui.on_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert_eq!(tui.selected_file(), Some("b.txt"));
     }
 }

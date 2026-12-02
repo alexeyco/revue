@@ -4,4 +4,18 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## 0.1.0 - Unreleased
+
+First release: the revue plugin for Rex.
+
+### Added
+
+- Hotkey `cmd+shift+r` opens a review tab on the focused agent's repository; the glue detects the agent (`opencode`/`claude`/`codex`) and focuses an existing review for the same origin.
+- Rust TUI with `Changed`/`All` modes, a hierarchical explorer, and a color-only diff (single right-aligned line number, no `+`/`-` signs) with a fast ported syntax lexer and word wrap.
+- Line and file annotations with an in-place editor, a colored thread and `↳` hook linking note to line, hunk-range expansion, and an annotation list (`@`).
+- Reviewed marking (`Space`) that advances to the next file, a hide-reviewed filter (`F`), and a centered review-complete prompt.
+- Transparent statusline with the mode, `F`/`f`/`w` toggle indicators, counts, and a `?` cheat sheet.
+- One-message delivery to the origin agent on close (`q` sends, `ctrl+c` discards).
+- Nested repositories: changes inside ignored sub-repositories are aggregated with root-relative paths.
+- Adaptive light/dark scheme and Nerd Font icons with a Unicode fallback.
+- `install.sh` and a release workflow building macOS binaries on a `v*` tag.

@@ -4,7 +4,7 @@ Interactive code review for [Rex](https://www.superlogical.com/rex): press a hot
 
 - Rust TUI (ratatui + crossterm), a fast ported line lexer for syntax highlighting, git2 for diffs.
 - Lua glue + a shell wrapper; no daemons.
-- Transparent, terminal-friendly colors; adaptive light/dark; optional Nerd Font icons.
+- Transparent, terminal-friendly colors; adaptive light/dark; Nerd Font icons where supported.
 - Nested repositories are not swallowed: changes inside ignored sub-repositories are shown too.
 
 ## Install
@@ -28,28 +28,17 @@ The wrapper finds the binary via `REVUE_BIN`, the install `bin/`, a local `targe
 
 ## Use
 
-Press `cmd+shift+r` in a tab running a coding agent. A review tab opens on that tab's repository. Annotate, then `q` to send the annotations to the agent (or `ctrl+c` to discard). With no agent in the focused tab, revue errors and opens nothing.
+Press `cmd+shift+r` in a tab running a coding agent. A review tab opens on that tab's repository. Annotate with `a` (line) or `A` (file), mark files reviewed with `Space`, then `q` to send the annotations to the agent (or `ctrl+c` to discard). With no agent in the focused tab, revue errors and opens nothing.
 
-| Key                    | Action                               |
-| ---------------------- | ------------------------------------ |
-| `↑`/`↓`, `PgUp`/`PgDn` | navigate                             |
-| `Tab` / `ctrl-p`       | switch tree / diff pane              |
-| `Enter`                | select file / annotate line          |
-| `a` / `A`              | annotate line / file                 |
-| `d`                    | delete annotation at cursor          |
-| `@`                    | annotation list                      |
-| `?`                    | key cheat sheet                      |
-| `1`/`2`                | changed / all files                  |
-| `u`                    | toggle untracked (changed)           |
-| `f` / `F`              | only annotated / hide reviewed       |
-| `Space`                | mark reviewed; diff pane: next file  |
-| `R`                    | refresh snapshot                     |
-| `t`                    | hide/show tree                       |
-| `<` / `>`              | tree width                           |
-| `w`                    | toggle word wrap (on by default)     |
-| `q` / `ctrl+c`         | quit and send / quit without sending |
+The full keymap is in [docs/keys.md](docs/keys.md); press `?` in the TUI for a cheat sheet.
 
 Annotations are delivered as one message: `## path:LINE (+)` headers with the quoted line(s) and your comment; file-level notes as `## path (file-level)`.
+
+## Documentation
+
+- [Behavior scenarios](docs/spec/README.md) — what revue does, as WHEN/THEN contracts.
+- [Implementation design](docs/design.md) — how it is built on Rex.
+- [Glossary](docs/glossary.md) · [Constraints](docs/constraints.md) · [Keymap](docs/keys.md).
 
 ## Development
 
@@ -60,7 +49,7 @@ cargo fmt --check
 ./scripts/verify-loop.sh <origin-block>   # live Rex loop check
 ```
 
-Behavior contract: [docs/spec.md](docs/spec.md). Implementation design: [docs/design.md](docs/design.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the checks and PR rules.
 
 ## License
 
