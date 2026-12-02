@@ -235,6 +235,10 @@ impl Session {
         self.reviewed.insert(file.into());
     }
 
+    pub fn unmark_reviewed(&mut self, file: &str) {
+        self.reviewed.remove(file);
+    }
+
     /// The single delivery message; empty when there are no annotations.
     pub fn delivery(&self) -> String {
         message::format_annotations(&self.annotations, &self.contents())

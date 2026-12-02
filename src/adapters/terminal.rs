@@ -443,19 +443,25 @@ impl Tui {
             KeyCode::Char('d') => self.delete_at_cursor(),
             KeyCode::Char(' ') => {
                 if let Some(file) = self.selected_file().map(|s| s.to_string()) {
-                    let hidden = self.session.hide_reviewed;
-                    self.session.mark_reviewed(&file);
-                    self.rebuild_tree();
-                    // Advance to the next visible file from its top in either
-                    // pane; if the mark hid the current one, the next is already
-                    // at the same index after the rebuild.
-                    if !self.files().is_empty() {
-                        if !hidden {
-                            let n = self.files().len();
-                            self.file_idx = (self.file_idx + 1).min(n - 1);
+                    if self.session.reviewed.contains(&file) {
+                        // Unmark keeps the file selected for another pass.
+                        self.session.unmark_reviewed(&file);
+                        self.rebuild_tree();
+                    } else {
+                        let hidden = self.session.hide_reviewed;
+                        self.session.mark_reviewed(&file);
+                        self.rebuild_tree();
+                        // Advance to the next visible file from its top in either
+                        // pane; if the mark hid the current one, the next is already
+                        // at the same index after the rebuild.
+                        if !self.files().is_empty() {
+                            if !hidden {
+                                let n = self.files().len();
+                                self.file_idx = (self.file_idx + 1).min(n - 1);
+                            }
+                            self.cursor = 0;
+                            self.load_selected();
                         }
-                        self.cursor = 0;
-                        self.load_selected();
                     }
                 }
             }
@@ -1183,7 +1189,7 @@ impl Tui {
             ("Tab / C-p", "switch pane"),
             ("Up / Down", "move cursor"),
             ("Enter", "open file / comment line"),
-            ("Space", "mark reviewed, next file"),
+            ("Space", "toggle reviewed; mark advances"),
             ("1 / 2", "changed / all"),
             ("u", "toggle untracked"),
             ("f", "annotated only"),
@@ -1626,5 +1632,28 @@ mod tests {
         assert_eq!(tui.selected_file(), Some("a.txt"));
         tui.on_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
         assert_eq!(tui.selected_file(), Some("b.txt"));
+    }
+
+    #[test]
+    fn space_unmarks_reviewed_file_in_place() {
+        let mut git = MockGitPort::new();
+        git.expect_root().returning(|| Ok("/repo".into()));
+        git.expect_changed_diff().returning(|| Ok(String::new()));
+        git.expect_untracked()
+            .returning(|| Ok(vec!["a.txt".into(), "b.txt".into()]));
+        git.expect_read_file().returning(|_| Ok(Some("x\n".into())));
+        let session = Session::open(Box::new(git)).unwrap();
+        let mut syntax = MockSyntaxPort::new();
+        syntax.expect_highlight().returning(|_, _| vec![]);
+        let mut tui = Tui::new(session, IconSet::Unicode, Box::new(syntax), Scheme::Light);
+        tui.pane = Pane::Tree;
+        tui.on_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert_eq!(tui.selected_file(), Some("b.txt"));
+        assert!(tui.session.reviewed.contains("a.txt"));
+        // Back onto the reviewed file: Space unmarks it and stays put.
+        tui.file_idx = 0;
+        tui.on_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert_eq!(tui.selected_file(), Some("a.txt"));
+        assert!(!tui.session.reviewed.contains("a.txt"));
     }
 }

@@ -12,9 +12,14 @@ The TUI SHALL mark the current file reviewed with `Space` and advance to the nex
 
 #### Mark and advance
 
-- **WHEN** `Space` is pressed
+- **WHEN** `Space` is pressed on an unreviewed file
 - **THEN** the file is marked reviewed (dimmed with a check icon in the tree)
 - **AND** the cursor advances to the next visible file, revealed from its top, in either pane
+
+#### Unmark in place
+
+- **WHEN** `Space` is pressed on a reviewed file
+- **THEN** the reviewed mark is removed and the file stays selected at the same cursor position
 
 #### Mark hides the current file
 

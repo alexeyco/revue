@@ -28,7 +28,7 @@ The wrapper finds the binary via `REVUE_BIN`, the install `bin/`, a local `targe
 
 ## Use
 
-Press `cmd+shift+r` in a tab running a coding agent. A review tab opens on that tab's repository. Annotate with `a` (line) or `A` (file), mark files reviewed with `Space`, then `q` to send the annotations to the agent (or `ctrl+c` to discard). With no agent in the focused tab, revue errors and opens nothing.
+Press `cmd+shift+r` in a tab running a coding agent. A review tab opens on that tab's repository. Annotate with `a` (line) or `A` (file), mark files reviewed with `Space` (press again to unmark), then `q` to send the annotations to the agent (or `ctrl+c` to discard). With no agent in the focused tab, revue errors and opens nothing.
 
 The full keymap is in [docs/keys.md](docs/keys.md); press `?` in the TUI for a cheat sheet.
 

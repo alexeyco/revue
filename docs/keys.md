@@ -24,13 +24,13 @@ Every bound key. Navigation is arrows-only; out-of-scope features stay unbound. 
 
 ## Annotations
 
-| Key     | Action                      |
-| ------- | --------------------------- |
-| `a`     | annotate line               |
-| `A`     | annotate file               |
-| `d`     | delete annotation at cursor |
-| `@`     | annotation list popup       |
-| `Space` | mark reviewed and advance   |
+| Key     | Action                            |
+| ------- | --------------------------------- |
+| `a`     | annotate line                     |
+| `A`     | annotate file                     |
+| `d`     | delete annotation at cursor       |
+| `@`     | annotation list popup             |
+| `Space` | toggle reviewed; marking advances |
 
 In the editor: `Enter` saves, `Esc` cancels, `Backspace` deletes a character.
 
