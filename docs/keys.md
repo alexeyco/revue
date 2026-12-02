@@ -1,12 +1,13 @@
 # Keymap
 
-Every bound key. Navigation is arrows-only; out-of-scope features stay unbound. See [constraints](constraints.md).
+Every bound key. Cursor movement is arrows-only; out-of-scope features stay unbound. See [constraints](constraints.md).
 
 ## Navigation
 
 | Key              | Action                                                            |
 | ---------------- | ----------------------------------------------------------------- |
 | `↑` / `↓`        | move (tree: onto a file selects it; diff: line rows)              |
+| `[` / `]`        | previous / next hunk (diff pane)                                  |
 | `Tab` / `ctrl+p` | flip pane tree ↔ diff                                             |
 | `Enter`          | contextual: open file / annotate line / list jump / editor submit |
 | `<` / `>`        | explorer width ∓2 columns (16–60)                                 |

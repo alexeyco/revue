@@ -38,5 +38,5 @@ Exact values binding every requirement. The scenario specs in [spec/](spec/) ref
 
 ## Keymap
 
-- Arrows-only navigation; no vim letter motions.
+- Cursor movement is arrows-only; no vim letter motions.
 - Out-of-scope features stay unbound; the footer never teaches an unbound key.

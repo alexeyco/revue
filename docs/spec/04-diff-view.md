@@ -74,6 +74,21 @@ The TUI SHALL scroll and move the cursor in visual rows so the cursor never drif
 - **THEN** the view follows the cursor in visual rows
 - **AND** the expanded rows are cached, so cursor moves reuse them instead of re-wrapping the file
 
+### Hunk navigation
+
+The TUI SHALL jump between hunks with `]` (next) and `[` (previous) in the diff pane.
+
+#### Jumping
+
+- **WHEN** `]` or `[` is pressed in the diff pane
+- **THEN** the cursor lands on the first line of the next / previous hunk (a run of added/removed lines)
+- **AND** from inside a hunk `[` lands on that hunk's start first; with no hunk in that direction the cursor stays put
+
+#### Tree pane
+
+- **WHEN** `]` or `[` is pressed in the tree pane
+- **THEN** nothing happens
+
 ### Empty diff
 
 The TUI SHALL show a placeholder when the selected file has no lines.

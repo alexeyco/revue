@@ -430,6 +430,8 @@ impl Tui {
             KeyCode::Char('>') => self.tree_width = (self.tree_width + 2).min(60),
             KeyCode::Down => self.move_down(),
             KeyCode::Up => self.move_up(),
+            KeyCode::Char(']') => self.jump_hunk(true),
+            KeyCode::Char('[') => self.jump_hunk(false),
             KeyCode::Enter => {
                 if self.pane == Pane::Tree {
                     self.pane = Pane::Diff;
@@ -497,6 +499,32 @@ impl Tui {
             self.load_selected();
         } else {
             self.cursor = self.cursor.saturating_sub(1);
+        }
+    }
+
+    /// `]`/`[`: jump to the first line of the next/previous hunk (a run of
+    /// added/removed lines). From inside a hunk `[` lands on its start first;
+    /// with no hunk in that direction the cursor stays put. Diff pane only.
+    fn jump_hunk(&mut self, forward: bool) {
+        if self.pane != Pane::Diff {
+            return;
+        }
+        let lines = self.diff_lines();
+        let starts: Vec<usize> = lines
+            .iter()
+            .enumerate()
+            .filter(|(i, l)| {
+                l.kind != LineKind::Context && (*i == 0 || lines[*i - 1].kind == LineKind::Context)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        let target = if forward {
+            starts.iter().find(|&&s| s > self.cursor).copied()
+        } else {
+            starts.iter().rev().find(|&&s| s < self.cursor).copied()
+        };
+        if let Some(t) = target {
+            self.cursor = t;
         }
     }
 
@@ -1188,6 +1216,7 @@ impl Tui {
         let rows = [
             ("Tab / C-p", "switch pane"),
             ("Up / Down", "move cursor"),
+            ("[ / ]", "previous / next hunk"),
             ("Enter", "open file / comment line"),
             ("Space", "toggle reviewed; mark advances"),
             ("1 / 2", "changed / all"),
@@ -1655,5 +1684,45 @@ mod tests {
         tui.on_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
         assert_eq!(tui.selected_file(), Some("a.txt"));
         assert!(!tui.session.reviewed.contains("a.txt"));
+    }
+
+    #[test]
+    fn bracket_keys_jump_between_hunks() {
+        let mut git = MockGitPort::new();
+        git.expect_root().returning(|| Ok("/repo".into()));
+        git.expect_changed_diff().returning(|| {
+            Ok("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,6 +1,6 @@\n ctx1\n-old1\n+new1\n ctx2\n ctx3\n-old2\n+new2\n ctx4\n".into())
+        });
+        git.expect_tracked_files()
+            .returning(|| Ok(vec!["a.rs".into()]));
+        git.expect_untracked().returning(|| Ok(vec![]));
+        git.expect_read_file().returning(|_| Ok(None));
+        let session = Session::open(Box::new(git)).unwrap();
+        let mut syntax = MockSyntaxPort::new();
+        syntax.expect_highlight().returning(|_, _| vec![]);
+        let mut tui = Tui::new(session, IconSet::Unicode, Box::new(syntax), Scheme::Light);
+        tui.pane = Pane::Diff;
+        let key = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        // Two hunks start at rows 1 and 5.
+        tui.cursor = 0;
+        tui.on_key(key(']'));
+        assert_eq!(tui.cursor, 1);
+        tui.on_key(key(']'));
+        assert_eq!(tui.cursor, 5);
+        tui.on_key(key(']'));
+        assert_eq!(tui.cursor, 5, "no next hunk: stay put");
+        tui.on_key(key('['));
+        assert_eq!(tui.cursor, 1);
+        tui.on_key(key('['));
+        assert_eq!(tui.cursor, 1, "no previous hunk: stay put");
+        // From inside a hunk, `[` lands on its start first.
+        tui.cursor = 6;
+        tui.on_key(key('['));
+        assert_eq!(tui.cursor, 5);
+        // The tree pane ignores hunk jumps.
+        tui.pane = Pane::Tree;
+        tui.cursor = 0;
+        tui.on_key(key(']'));
+        assert_eq!(tui.cursor, 0);
     }
 }
