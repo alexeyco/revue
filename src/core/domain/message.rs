@@ -1,5 +1,5 @@
 //! The exact delivery message format. Pure: given annotations and snapshot
-//! contents, produce the message text. Ported from the Herdr contract.
+//! contents, produce the message text.
 
 use std::collections::BTreeMap;
 

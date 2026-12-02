@@ -1,5 +1,5 @@
 //! Pure unified-diff parsing. The git adapter returns raw diff text; the core
-//! parses it here so git2 stays out of the core. Ported from the Herdr contract.
+//! parses it here so git2 stays out of the core.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineKind {

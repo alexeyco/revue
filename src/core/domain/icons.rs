@@ -1,4 +1,4 @@
-//! Icon glyph sets: Nerd Font (devicons) and a plain-Unicode fallback. Pure
+//! Icon glyph sets: Nerd Font and a plain-Unicode fallback. Pure
 //! data — the detection of which set to use lives in an adapter.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -8,7 +8,7 @@ pub enum IconSet {
 }
 
 impl IconSet {
-    /// File-type icon by extension (Nerd devicons), or a generic glyph.
+    /// File-type icon by extension (Nerd Font), or a generic glyph.
     pub fn file(self, path: &str) -> &'static str {
         match self {
             IconSet::Unicode => "\u{25AA}", // ▪

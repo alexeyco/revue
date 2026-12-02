@@ -33,7 +33,7 @@ The TUI SHALL mark added/removed lines by tint alone, never by `+`/`-` signs or 
 
 ### Syntax highlighting
 
-The TUI SHALL highlight syntax with a fast ported line lexer, using terminal ANSI role colors.
+The TUI SHALL highlight syntax with a fast line lexer, using terminal ANSI role colors.
 
 #### Roles
 

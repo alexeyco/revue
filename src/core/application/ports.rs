@@ -1,5 +1,5 @@
 //! Outbound ports: capabilities the application needs, not technologies.
-//! Adapters (git2, syntect) implement these; the core never imports them.
+//! Adapters (git2, the line lexer) implement these; the core never imports them.
 
 use crate::core::domain::syntax::Role;
 

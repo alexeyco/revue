@@ -1,4 +1,4 @@
-//! Fast line lexer ported from the Herdr revue `core/syntax.js`: a character
+//! Fast line lexer: a character
 //! scanner (keywords per language family, strings, comments, numbers, markdown
 //! headings/inline code) with block-comment / template-string state carried
 //! across lines. Much faster than a full regex parser; unknown extensions fall
@@ -7,7 +7,7 @@
 use crate::core::application::ports::SyntaxPort;
 use crate::core::domain::syntax::Role;
 
-/// Files larger than this are not highlighted (Herdr parity).
+/// Files larger than this are not highlighted.
 const MAX_LINES: usize = 5000;
 
 #[derive(Clone, Copy, Default)]

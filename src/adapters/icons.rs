@@ -12,7 +12,7 @@ use crate::core::domain::icons::IconSet;
 /// Resolve the icon set for this terminal.
 pub fn detect_icon_set() -> IconSet {
     let vars: Vec<(String, String)> = std::env::vars().collect();
-    // Rex bundles Symbols Nerd Font in its Ghostty-based renderer as a fallback,
+    // Rex bundles Symbols Nerd Font in its renderer as a fallback,
     // so nerd glyphs always render regardless of the user's chosen font.
     if vars.iter().any(|(k, v)| k == "TERM_PROGRAM" && v == "rex") {
         return IconSet::Nerd;

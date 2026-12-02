@@ -11,7 +11,7 @@ use git2::{DiffFormat, DiffOptions, Repository, StatusOptions};
 
 use crate::core::application::ports::GitPort;
 
-/// Self-imposed limits (Herdr parity): the diff output cap and the file read cap.
+/// Self-imposed limits: the diff output cap and the file read cap.
 const DIFF_CAP: usize = 8 * 1024 * 1024 - 1024;
 const READ_CAP: u64 = 1024 * 1024;
 

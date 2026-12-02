@@ -33,7 +33,7 @@ The TUI SHALL move the cursor over files in visual top-to-bottom order, skipping
 
 ### Selection cursor
 
-The TUI SHALL mark the selected file with a selection strip tapering into a right-pointing powerline arrow head.
+The TUI SHALL mark the selected file with a selection strip tapering into a right-pointing arrow head.
 
 #### Focused and unfocused
 

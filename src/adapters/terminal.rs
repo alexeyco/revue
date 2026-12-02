@@ -60,7 +60,7 @@ pub struct Palette {
 
 pub fn palette(scheme: Scheme) -> Palette {
     match scheme {
-        // GitHub-dark-inspired: soft muted red/green tints, pleasant on dark.
+        // Soft muted red/green tints, pleasant on dark.
         Scheme::Dark => Palette {
             green: Color::Rgb(63, 185, 80),
             red: Color::Rgb(248, 81, 73),
@@ -82,7 +82,7 @@ pub fn palette(scheme: Scheme) -> Palette {
             num_context: Color::Rgb(88, 94, 102),
             note: Color::Rgb(227, 179, 65),
         },
-        // GitHub-light pastels (as in the reference screenshot).
+        // Light pastels.
         Scheme::Light => Palette {
             green: Color::Rgb(26, 127, 55),
             red: Color::Rgb(207, 34, 46),
@@ -107,7 +107,7 @@ pub fn palette(scheme: Scheme) -> Palette {
     }
 }
 
-/// File-icon color by type (nvchad / nvim-web-devicons palette).
+/// File-icon color by type.
 fn file_icon_color(path: &str) -> Color {
     let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
     if name == "dockerfile" {

@@ -2,7 +2,7 @@
 
 Interactive code review for [Rex](https://www.superlogical.com/rex): press a hotkey in a tab where a coding agent (opencode / claude / codex) is running, review the git changes in a fast TUI, annotate lines or files, and hand the annotations back to that agent as one message when you close the review.
 
-- Rust TUI (ratatui + crossterm), a fast ported line lexer for syntax highlighting, git2 for diffs.
+- Rust TUI (ratatui + crossterm), a fast line lexer for syntax highlighting, git2 for diffs.
 - Lua glue + a shell wrapper; no daemons.
 - Transparent, terminal-friendly colors; adaptive light/dark; Nerd Font icons where supported.
 - Nested repositories are not swallowed: changes inside ignored sub-repositories are shown too.
