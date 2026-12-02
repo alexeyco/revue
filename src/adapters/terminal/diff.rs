@@ -17,16 +17,15 @@ use super::palette::{Palette, role_color};
 use super::wrap::wrap_spans;
 
 impl Tui {
-    /// A faint, centered prompt to send the notes once everything is reviewed.
-    fn draw_done(&self, f: &mut ratatui::Frame, area: Rect) {
-        let msg = ["Time to send your comments to the agent", "", "Press q"];
+    /// A faint (dim gray), vertically and horizontally centered prompt.
+    fn draw_centered_prompt(&self, f: &mut ratatui::Frame, area: Rect, msg: &[&str]) {
         let style = Style::default()
             .fg(self.pal.gray)
             .add_modifier(Modifier::DIM);
         let top = area.height.saturating_sub(msg.len() as u16) / 2;
         let mut lines: Vec<Line> = (0..top).map(|_| Line::raw("")).collect();
         for m in msg {
-            lines.push(Line::styled(m, style));
+            lines.push(Line::styled(*m, style));
         }
         f.render_widget(Paragraph::new(lines).alignment(Alignment::Center), area);
     }
@@ -60,7 +59,13 @@ impl Tui {
 
         if self.diff_lines().next().is_none() {
             if self.done_reviewing() {
-                self.draw_done(f, inner);
+                self.draw_centered_prompt(
+                    f,
+                    inner,
+                    &["Time to send your comments to the agent", "", "Press q"],
+                );
+            } else if self.nothing_to_review() {
+                self.draw_centered_prompt(f, inner, &["No changes to review", "", "Press q"]);
             } else {
                 f.render_widget(Paragraph::new("No changes in this mode"), inner);
             }

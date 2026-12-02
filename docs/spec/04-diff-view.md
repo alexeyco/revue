@@ -109,3 +109,8 @@ The TUI SHALL show a placeholder when the selected file has no lines.
 
 - **WHEN** the selected file has no lines in the current mode
 - **THEN** the diff says `No changes in this mode`
+
+#### Nothing to review
+
+- **WHEN** the snapshot has no files (nothing changed, nothing untracked)
+- **THEN** the diff shows a faint, centered prompt: "No changes to review" / "Press q"

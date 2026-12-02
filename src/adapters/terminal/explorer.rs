@@ -17,8 +17,16 @@ impl Tui {
         let focused = self.pane == Pane::Tree;
         let width = area.width as usize;
         let selected = self.selected_file();
+        // Scroll like the diff pane: the selected row stays centered in view,
+        // so the cursor never walks off-screen in long listings.
+        let height = area.height as usize;
+        let total = self.tree.rows().len();
+        let sel_row = self.tree.selected_row().unwrap_or(0);
+        let start = sel_row
+            .saturating_sub(height / 2)
+            .min(total.saturating_sub(height));
         let mut lines: Vec<Line> = Vec::new();
-        for row in self.tree.rows() {
+        for row in self.tree.rows().iter().skip(start) {
             let is_sel = !row.is_dir && selected == Some(row.path.as_str());
             let reviewed = !row.is_dir && self.session.is_reviewed(&row.path);
             // Cursor: a selection strip whose right end is a right-pointing arrow.
@@ -106,7 +114,7 @@ impl Tui {
             }
             lines.push(Line::from(spans));
         }
-        if self.tree.rows().is_empty() && !self.done_reviewing() {
+        if self.tree.rows().is_empty() && !self.done_reviewing() && !self.nothing_to_review() {
             lines.push(Line::from("No files"));
         }
         f.render_widget(

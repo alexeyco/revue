@@ -61,6 +61,12 @@ impl TreeView {
         self.idx = self.idx.saturating_sub(1);
     }
 
+    /// The row index (directories included) of the selected file.
+    pub(super) fn selected_row(&self) -> Option<usize> {
+        let path = self.selected()?;
+        self.rows.iter().position(|r| !r.is_dir && r.path == path)
+    }
+
     /// Select the file with the given path; true when it is present.
     pub(super) fn select_path(&mut self, path: &str) -> bool {
         match self.order.iter().position(|p| p == path) {
@@ -112,5 +118,18 @@ mod tests {
         assert_eq!(view.selected(), Some("b.rs"));
         assert!(!view.select_path("missing.rs"));
         assert_eq!(view.selected(), Some("b.rs"));
+    }
+
+    #[test]
+    fn selected_row_locates_the_file_among_directories() {
+        let mut view = TreeView::new();
+        view.rebuild(paths(&["src/a.rs", "src/b.rs", "top.rs"]));
+        // Rows: src, a.rs, b.rs, top.rs — directories included in the count.
+        assert!(view.select_path("top.rs"));
+        assert_eq!(view.selected_row(), Some(3));
+        assert!(view.select_path("src/a.rs"));
+        assert_eq!(view.selected_row(), Some(1));
+        view.rebuild(Vec::new());
+        assert_eq!(view.selected_row(), None);
     }
 }

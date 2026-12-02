@@ -254,6 +254,11 @@ impl Tui {
             && !self.session.files().is_empty()
             && !self.session.has_visible_files()
     }
+
+    /// A clean snapshot: nothing changed and nothing untracked.
+    fn nothing_to_review(&self) -> bool {
+        self.session.files().is_empty()
+    }
 }
 
 #[cfg(test)]
@@ -470,6 +475,85 @@ mod tests {
             .collect::<Vec<_>>()
             .join("");
         assert!(!tree.contains("No files"));
+    }
+
+    #[test]
+    fn clean_branch_shows_the_centered_nothing_to_review_prompt() {
+        let mut git = MockGitPort::new();
+        git.expect_root().returning(|| Ok("/repo".into()));
+        git.expect_changed_diff().returning(|| Ok(String::new()));
+        git.expect_tracked_files().returning(|| Ok(vec![]));
+        git.expect_untracked().returning(|| Ok(vec![]));
+        git.expect_read_file().returning(|_| Ok(None));
+        let session = Session::open(Box::new(git)).unwrap();
+        assert!(session.files().is_empty());
+        let mut syntax = MockSyntaxPort::new();
+        syntax.expect_highlight().returning(|_, _| vec![]);
+        let mut tui = Tui::new(
+            session,
+            IconSet::Unicode,
+            Box::new(syntax),
+            Box::new(passthrough_layout()),
+            Scheme::Light,
+        );
+        assert!(tui.nothing_to_review());
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| tui.draw(f)).unwrap();
+        let text = buffer_text(&terminal);
+        // Same treatment as the exhausted review, different text.
+        assert!(text.contains("No changes to review"));
+        assert!(text.contains("Press q"));
+        assert!(!text.contains("No files"));
+        assert!(!text.contains("No changes in this mode"));
+    }
+
+    #[test]
+    fn long_tree_scrolls_to_keep_the_selection_visible() {
+        let mut git = MockGitPort::new();
+        git.expect_root().returning(|| Ok("/repo".into()));
+        git.expect_changed_diff().returning(|| Ok(String::new()));
+        git.expect_tracked_files().returning(|| Ok(vec![]));
+        git.expect_untracked()
+            .returning(|| Ok((1..=30).map(|i| format!("a{i:02}.txt")).collect()));
+        git.expect_read_file().returning(|_| Ok(Some("x\n".into())));
+        let session = Session::open(Box::new(git)).unwrap();
+        let mut syntax = MockSyntaxPort::new();
+        syntax.expect_highlight().returning(|_, _| vec![]);
+        let mut tui = Tui::new(
+            session,
+            IconSet::Unicode,
+            Box::new(syntax),
+            Box::new(passthrough_layout()),
+            Scheme::Light,
+        );
+        tui.pane = Pane::Tree;
+        // 30 files in an 8-row pane: the last selection stays on screen.
+        tui.tree.set_idx(29);
+        let mut terminal = Terminal::new(TestBackend::new(30, 10)).unwrap();
+        terminal.draw(|f| tui.draw(f)).unwrap();
+        let tree = |t: &Terminal<TestBackend>| -> String {
+            (0..8)
+                .map(|y| {
+                    (0..30)
+                        .map(|x| t.backend().buffer()[(x, y)].symbol())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let bottom = tree(&terminal);
+        assert!(
+            bottom.contains("a30.txt"),
+            "the selected file must stay visible at the end of a long list"
+        );
+        assert!(
+            !bottom.contains("a01.txt"),
+            "the top scrolled away with the selection"
+        );
+        // Back at the top: the first file is visible again.
+        tui.tree.set_idx(0);
+        terminal.draw(|f| tui.draw(f)).unwrap();
+        assert!(tree(&terminal).contains("a01.txt"));
     }
 
     #[test]

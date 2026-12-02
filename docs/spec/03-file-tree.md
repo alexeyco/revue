@@ -72,12 +72,17 @@ The TUI SHALL hide or show the whole tree with `t`.
 
 ### Empty tree
 
-The TUI SHALL show a placeholder when no files are visible.
+The TUI SHALL distinguish why the tree is empty.
 
 #### No files
 
-- **WHEN** the mode has no files
+- **WHEN** tree filters (`f`) leave no visible files
 - **THEN** the tree says `No files`
+
+#### Clean branch
+
+- **WHEN** the snapshot has no files (nothing changed, nothing untracked)
+- **THEN** the tree stays empty (see [diff view](04-diff-view.md))
 
 #### All reviewed and hidden
 
