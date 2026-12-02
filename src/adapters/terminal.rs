@@ -789,7 +789,7 @@ impl Tui {
         use unicode_width::UnicodeWidthStr;
         let lines = self.diff_lines();
         let nw = self.num_width;
-        let gw = nw + 2;
+        let gw = nw + 3;
         let avail = (width as usize).saturating_sub(gw);
         let hook = "\u{21B3}"; // ↳
         let note_pre = gw + hook.width() + 1;
@@ -890,7 +890,7 @@ impl Tui {
         }
         let height = inner.height as usize;
         let nw = self.num_width;
-        let gw = nw + 2; // left thread + number + separator
+        let gw = nw + 3; // left thread + number + visual pad + separator
         // Notes hang off the code text's left edge via a hook-arrow glyph.
         let hook = "\u{21B3}"; // ↳
         // Rebuild the expanded rows only when content/layout/notes change;
@@ -949,13 +949,15 @@ impl Tui {
                 let gbg = |s: Style| shade(s, m.gut_bg);
                 let mut spans = Vec::new();
                 let mut w = gw;
-                // Column 0 is the note-color thread; number columns keep the
-                // gutter tint, the separator (before the hook) the line tint.
+                // Column 0 is the note-color thread; number columns and the
+                // visual pad keep the gutter tint, the separator (before the
+                // hook) the line tint.
                 spans.push(Span::styled(
                     " ",
                     shade(Style::default(), Some(self.pal.note)),
                 ));
                 spans.push(Span::styled(" ".repeat(nw), gbg(Style::default())));
+                spans.push(Span::styled(" ", gbg(Style::default())));
                 spans.push(Span::styled(" ", nbg(Style::default())));
                 let pad = hook.width() + 1;
                 if *first {
@@ -1024,11 +1026,15 @@ impl Tui {
                     gbg(Style::default().fg(m.num_color)),
                 ));
                 w += m.num_s.width();
+                // A purely visual pad column in the gutter tint, then the separator.
+                spans.push(Span::styled(" ", gbg(Style::default())));
+                w += 1;
                 spans.push(Span::styled(" ", bg(Style::default())));
                 w += 1;
             } else {
                 spans.push(Span::styled(" ", mbg(Style::default())));
                 spans.push(Span::styled(" ".repeat(nw), gbg(Style::default())));
+                spans.push(Span::styled(" ", gbg(Style::default())));
                 spans.push(Span::styled(" ", bg(Style::default())));
                 w = gw;
             }
@@ -1133,7 +1139,7 @@ impl Tui {
             self.status_segment(f, cols[0], Line::from(mode), "? help", None);
             // Diff segment: indicators aligned under the first code column
             // (past the gutter), then editor/error state; counts right.
-            let mut diff_left = vec![Span::raw(" ".repeat(self.num_width + 2))];
+            let mut diff_left = vec![Span::raw(" ".repeat(self.num_width + 3))];
             diff_left.extend(indicators);
             if let Some(s) = state {
                 diff_left.push(s);
@@ -1444,11 +1450,11 @@ mod tests {
             terminal.draw(|f| tui.draw(f)).unwrap();
             let buf = terminal.backend().buffer();
             // Visual rows: line1 y=0, line2 y=1, its note y=2, line3 y=3.
-            let gw = tui.num_width + 2;
+            let gw = tui.num_width + 3;
             // Column 0 is the blue thread on the annotated line and its note rows.
             assert_eq!(buf[(0, 2)].bg, pal.note);
             assert_eq!(buf[(0, 1)].bg, pal.note);
-            // Number columns (1..gw-1) keep the gutter tint, like the code row.
+            // Number and visual pad columns (1..gw-1) keep the gutter tint.
             for x in 1..(gw - 1) as u16 {
                 assert_eq!(
                     buf[(x, 2)].bg,
@@ -1483,7 +1489,7 @@ mod tests {
             let mut terminal = Terminal::new(TestBackend::new(40, 10)).unwrap();
             terminal.draw(|f| tui.draw(f)).unwrap();
             let buf = terminal.backend().buffer();
-            let gw = tui.num_width + 2;
+            let gw = tui.num_width + 3;
             assert_eq!(buf[(0, 2)].bg, pal.note);
             for x in 1..(gw - 1) as u16 {
                 assert_eq!(
@@ -1522,7 +1528,7 @@ mod tests {
             let mut terminal = Terminal::new(TestBackend::new(40, 10)).unwrap();
             terminal.draw(|f| tui.draw(f)).unwrap();
             let buf = terminal.backend().buffer();
-            let gw = tui.num_width + 2;
+            let gw = tui.num_width + 3;
             // Context code line y=0, its note y=1: content stays transparent.
             assert_eq!(buf[(gw as u16, 1)].bg, Color::Reset);
             assert_eq!(buf[(gw as u16, 1)].bg, buf[(gw as u16, 0)].bg);
@@ -1556,7 +1562,7 @@ mod tests {
         let wrap_x = (0..80)
             .find(|&x| buf[(x, 23)].symbol() == "↩")
             .expect("wrap indicator");
-        let gutter = (tui.num_width + 2) as u16;
+        let gutter = (tui.num_width + 3) as u16;
         assert!(
             wrap_x >= 30 + gutter,
             "wrap at cell {wrap_x}, expected past the gutter"
