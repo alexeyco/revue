@@ -12,9 +12,16 @@
 
 local AGENTS = { opencode = true, claude = true, codex = true }
 
+-- The queued session.select fires only after run returns, while the app may
+-- still be learning about a just-created window from its event stream. Give
+-- the event this many seconds of head start (see the queue call below).
+local FOCUS_HEAD_START = 0.3
+
 -- Relocatable: resolve paths relative to this file (lua/), so the plugin works
--- from the repo or any install directory.
-local here = debug.getinfo(1, "S").source:sub(2)
+-- from the repo or any install directory. At server boot dofile reports the
+-- source as "@/abs/path.lua"; a config reload reports "/abs/path.lua" without
+-- the "@" — strip the prefix when present, never the leading slash.
+local here = debug.getinfo(1, "S").source:gsub("^@", "")
 local dir = here:match("(.*/)") or "./"
 local WRAPPER = dir .. "../wrapper/revue-run.sh"
 
@@ -125,6 +132,16 @@ local function run(ctx, args)
   -- The app's displayed tab follows client actions, not server focus. Ask the
   -- app to show the new review tab. From a hotkey action this needs no Remote
   -- Control: RC gates actions from the CLI only (see customize/actions.md).
+  --
+  -- Queued client actions run only after run returns, so a select fired
+  -- immediately can race the app's window-creation event and leave the tab
+  -- unfocused (intermittent). Config actions have no rex.sleep, so wait on a
+  -- sleeping subprocess — rex.exec yields while it runs — to let the creation
+  -- event land first.
+  local ok, _ = rex.exec({"sleep", tostring(FOCUS_HEAD_START)}, { timeout = 5 })
+  if not ok then
+    rex.log("revue: focus head-start wait failed; queueing select anyway")
+  end
   rex.client.queue("session.select", {
     session_id = ctx.session_id,
     window_id = w.window_id,

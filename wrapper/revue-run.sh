@@ -32,6 +32,9 @@ find_rex() {
 REX="$(find_rex)" || fail "rex binary not found on PATH or in /Applications/Rex.app"
 [ -n "${REVUE_ORIGIN_BLOCK:-}" ] || fail "REVUE_ORIGIN_BLOCK is not set"
 
+# Name the tab: the terminal title is what the app shows for a focused block.
+printf '\033]0;revue\007'
+
 # Locate the TUI binary: REVUE_BIN override (dev), else the repo build.
 SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(dirname -- "$SELF_DIR")
