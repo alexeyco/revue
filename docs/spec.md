@@ -105,7 +105,7 @@ View toggles: `v` collapsed mode (new file with changed lines tinted), `C` compa
 
 Special rows: an unreadable file stays in the tree with a placeholder row (`Could not read this file — it may be larger than the 1 MiB read limit`); binary files show `Binary file — its changes are not shown as text`; mode-only changes show `File mode changed — no textual diff`.
 
-Empty states: the diff says `No changes in this mode`; the tree says `No files`.
+Empty states: the diff says `No changes in this mode`; the tree says `No files`. When every file is reviewed and `F` hides them all, the tree stays empty and the diff shows a faint centered prompt to send the comments (`Press q`).
 
 ### Line annotation
 

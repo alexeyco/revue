@@ -12,7 +12,7 @@ use crossterm::terminal::{
 };
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
@@ -43,8 +43,6 @@ pub struct Palette {
     pub cyan: Color,
     pub gray: Color,
     pub text: Color,
-    pub explorer_bg: Color,
-    pub status_bg: Color,
     pub sel_active: Color,
     pub sel_inactive: Color,
     pub sel_added: Color,
@@ -70,8 +68,6 @@ pub fn palette(scheme: Scheme) -> Palette {
             cyan: Color::Rgb(57, 197, 207),
             gray: Color::Rgb(110, 118, 129),
             text: Color::Rgb(230, 237, 243),
-            explorer_bg: Color::Rgb(16, 21, 28),
-            status_bg: Color::Rgb(45, 51, 59),
             sel_active: Color::Rgb(33, 38, 45),
             sel_inactive: Color::Rgb(26, 31, 38),
             sel_added: Color::Rgb(40, 92, 58),
@@ -94,8 +90,6 @@ pub fn palette(scheme: Scheme) -> Palette {
             cyan: Color::Rgb(27, 124, 131),
             gray: Color::Rgb(110, 119, 129),
             text: Color::Rgb(31, 35, 40),
-            explorer_bg: Color::Rgb(250, 251, 252),
-            status_bg: Color::Rgb(208, 215, 222),
             sel_active: Color::Rgb(221, 225, 230),
             sel_inactive: Color::Rgb(234, 238, 242),
             sel_added: Color::Rgb(186, 208, 186),
@@ -570,9 +564,13 @@ impl Tui {
         let area = f.area();
         let rows = Layout::default()
             .direction(Direction::Vertical)
-            .constraints([Constraint::Min(1), Constraint::Length(1)])
+            .constraints([
+                Constraint::Min(1),
+                Constraint::Length(1),
+                Constraint::Length(1),
+            ])
             .split(area);
-        let (main, status) = (rows[0], rows[1]);
+        let (main, sep, status) = (rows[0], rows[1], rows[2]);
         if self.show_tree {
             let cols = Layout::default()
                 .direction(Direction::Horizontal)
@@ -583,6 +581,14 @@ impl Tui {
         } else {
             self.draw_diff(f, main);
         }
+        // A thin horizontal rule separates the transparent statusline.
+        f.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                "\u{2500}".repeat(sep.width as usize),
+                Style::default().fg(self.pal.gray),
+            ))),
+            sep,
+        );
         self.draw_statusline(f, status);
         if self.list_open {
             self.draw_list(f, area);
@@ -590,6 +596,27 @@ impl Tui {
         if self.help_open {
             self.draw_help(f, area);
         }
+    }
+
+    /// Every file is reviewed and hidden by `F`: nothing left to review.
+    fn done_reviewing(&self) -> bool {
+        self.session.hide_reviewed
+            && !self.session.files.is_empty()
+            && self.session.visible_files().is_empty()
+    }
+
+    /// A faint, centered prompt to send the notes once everything is reviewed.
+    fn draw_done(&self, f: &mut ratatui::Frame, area: Rect) {
+        let msg = ["Time to send your comments to the agent", "", "Press q"];
+        let style = Style::default()
+            .fg(self.pal.gray)
+            .add_modifier(Modifier::DIM);
+        let top = area.height.saturating_sub(msg.len() as u16) / 2;
+        let mut lines: Vec<Line> = (0..top).map(|_| Line::raw("")).collect();
+        for m in msg {
+            lines.push(Line::styled(m, style));
+        }
+        f.render_widget(Paragraph::new(lines).alignment(Alignment::Center), area);
     }
 
     fn draw_tree(&self, f: &mut ratatui::Frame, area: Rect) {
@@ -601,7 +628,7 @@ impl Tui {
         for row in &self.tree_rows {
             let is_sel = !row.is_dir && selected == Some(row.path.as_str());
             let reviewed = !row.is_dir && self.session.reviewed.contains(&row.path);
-            // Selection is a subtle backing that preserves the row's colors.
+            // Cursor: a selection strip whose right end is a right-pointing arrow.
             let sel_bg = if is_sel {
                 Some(if focused {
                     self.pal.sel_active
@@ -638,29 +665,59 @@ impl Tui {
                 Span::styled(" ", bg(Style::default())),
                 Span::styled(row.name.clone(), bg(Style::default().fg(name_color))),
             ];
-            let mut text_w = row.prefix.width() + icon.width() + 1 + row.name.width();
-            if !row.is_dir {
+            let left_w = row.prefix.width() + icon.width() + 1 + row.name.width();
+            // Annotation count, right-aligned one column short of the cursor arrow.
+            let tail = if !row.is_dir {
                 let count = self.session.annotations.count_for(&row.path);
-                if count > 0 {
-                    let tail = format!(" {}{}", self.icons.comment(), count);
-                    text_w += tail.width();
+                (count > 0).then(|| format!("{} {}", self.icons.comment(), count))
+            } else {
+                None
+            };
+            let mut cur_w = left_w;
+            if let Some(tail) = tail {
+                let tail_w = tail.width();
+                let tail_start = width.saturating_sub(1 + tail_w);
+                if tail_start > left_w {
+                    spans.push(Span::styled(
+                        " ".repeat(tail_start - left_w),
+                        bg(Style::default()),
+                    ));
                     spans.push(Span::styled(tail, bg(Style::default().fg(self.pal.cyan))));
+                    cur_w = tail_start + tail_w;
+                } else {
+                    spans.push(Span::styled(
+                        format!(" {tail}"),
+                        bg(Style::default().fg(self.pal.cyan)),
+                    ));
+                    cur_w = left_w + 1 + tail_w;
                 }
             }
-            if is_sel && text_w < width {
+            if is_sel {
+                if cur_w < width.saturating_sub(1) {
+                    spans.push(Span::styled(
+                        " ".repeat(width - 1 - cur_w),
+                        bg(Style::default()),
+                    ));
+                }
+                // The strip itself tapers into a right-pointing arrow head:
+                // a triangle in the strip's own color over the transparent pane.
+                let sel_color = if focused {
+                    self.pal.sel_active
+                } else {
+                    self.pal.sel_inactive
+                };
                 spans.push(Span::styled(
-                    " ".repeat(width - text_w),
-                    bg(Style::default()),
+                    self.icons.arrow_right(),
+                    Style::default().fg(sel_color),
                 ));
             }
             lines.push(Line::from(spans));
         }
-        if self.tree_rows.is_empty() {
+        if self.tree_rows.is_empty() && !self.done_reviewing() {
             lines.push(Line::from("No files"));
         }
         f.render_widget(
-            Paragraph::new(lines)
-                .style(Style::default().fg(self.pal.gray).bg(self.pal.explorer_bg)),
+            Paragraph::new(lines).style(Style::default().fg(self.pal.gray)),
             area,
         );
     }
@@ -672,7 +729,11 @@ impl Tui {
 
         let lines = self.diff_lines();
         if lines.is_empty() {
-            f.render_widget(Paragraph::new("No changes in this mode"), inner);
+            if self.done_reviewing() {
+                self.draw_done(f, inner);
+            } else {
+                f.render_widget(Paragraph::new("No changes in this mode"), inner);
+            }
             return;
         }
         let height = inner.height as usize;
@@ -782,9 +843,12 @@ impl Tui {
         let mut start = cursor_v
             .saturating_sub(height / 2)
             .min(total.saturating_sub(height));
-        // Keep the inline editor's caret row on screen while typing.
-        if let Some(last) = vrows.iter().rposition(|(_, _, note, cur, _)| *note && *cur) {
-            start = start.min(last.saturating_sub(height.saturating_sub(1)));
+        // Only scroll when the editor's caret row would fall below the viewport;
+        // a short note keeps the cursor exactly where it was (no jump on `a`).
+        if let Some(last) = vrows.iter().rposition(|(_, _, note, cur, _)| *note && *cur)
+            && last >= start + height
+        {
+            start = last.saturating_sub(height.saturating_sub(1));
         }
         let mut out: Vec<Line> = Vec::new();
         let mut caret_pos: Option<(u16, u16)> = None;
@@ -994,25 +1058,15 @@ impl Tui {
                 .constraints([Constraint::Length(self.tree_width), Constraint::Min(0)])
                 .split(area);
             // Explorer segment: mode left, `? help` right.
-            self.status_segment(
-                f,
-                cols[0],
-                Line::from(mode),
-                "? help",
-                Some(self.pal.status_bg),
-            );
-            // Diff segment: indicators (and editor/error state) left, counts right.
-            let mut diff_left = indicators;
+            self.status_segment(f, cols[0], Line::from(mode), "? help", None);
+            // Diff segment: indicators aligned under the first code column
+            // (past the gutter), then editor/error state; counts right.
+            let mut diff_left = vec![Span::raw(" ".repeat(self.num_width + 2))];
+            diff_left.extend(indicators);
             if let Some(s) = state {
                 diff_left.push(s);
             }
-            self.status_segment(
-                f,
-                cols[1],
-                Line::from(diff_left),
-                &counts,
-                Some(self.pal.status_bg),
-            );
+            self.status_segment(f, cols[1], Line::from(diff_left), &counts, None);
         } else {
             let mut left = vec![mode];
             left.extend(indicators);
@@ -1020,7 +1074,7 @@ impl Tui {
                 state
                     .unwrap_or_else(|| Span::styled(" ? help", Style::default().fg(self.pal.gray))),
             );
-            self.status_segment(f, area, Line::from(left), &counts, Some(self.pal.status_bg));
+            self.status_segment(f, area, Line::from(left), &counts, None);
         }
     }
 
@@ -1377,11 +1431,90 @@ mod tests {
             .find(|&x| buf[(x, 23)].symbol() == "C")
             .expect("mode label");
         assert!(mode_x < 10);
-        // Indicators sit under the diff segment (>= tree width), right of help.
+        // Indicators sit under the first code column (tree width + gutter),
+        // right of help — not under the gutter itself.
         let wrap_x = (0..80)
             .find(|&x| buf[(x, 23)].symbol() == "↩")
             .expect("wrap indicator");
-        assert!(wrap_x >= 30, "wrap at cell {wrap_x}, expected under diff");
+        let gutter = (tui.num_width + 2) as u16;
+        assert!(
+            wrap_x >= 30 + gutter,
+            "wrap at cell {wrap_x}, expected past the gutter"
+        );
         assert!(wrap_x > help_x);
+    }
+
+    #[test]
+    fn done_reviewing_shows_centered_prompt_and_empty_tree() {
+        let mut tui = tui_with_note(Scheme::Light);
+        tui.show_tree = true;
+        tui.session.mark_reviewed("a.txt");
+        tui.session.toggle_hide_reviewed();
+        tui.rebuild_tree();
+        assert!(tui.done_reviewing());
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| tui.draw(f)).unwrap();
+        let buf = terminal.backend().buffer();
+        let row = |y: u16, x0: u16, x1: u16| -> String {
+            (x0..x1).map(|x| buf[(x, y)].symbol()).collect()
+        };
+        let screen: String = (0..22)
+            .map(|y| row(y, 0, 80))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(screen.contains("Time to send your comments to the agent"));
+        assert!(screen.contains("Press q"));
+        // Explorer stays empty (no "No files" placeholder).
+        let tree: String = (0..22).map(|y| row(y, 0, 30)).collect::<Vec<_>>().join("");
+        assert!(!tree.contains("No files"));
+    }
+
+    #[test]
+    fn annotation_count_right_aligned_in_tree() {
+        let mut tui = tui_with_note(Scheme::Light);
+        tui.show_tree = true;
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| tui.draw(f)).unwrap();
+        let buf = terminal.backend().buffer();
+        let row_y = (0..22)
+            .find(|&y| {
+                let s: String = (0..30).map(|x| buf[(x, y)].symbol()).collect();
+                s.contains("a.txt")
+            })
+            .expect("a.txt row");
+        let row: String = (0..30).map(|x| buf[(x, row_y)].symbol()).collect();
+        // Count sits one column short of the right edge (arrow column).
+        let one = row.rfind('1').expect("annotation count");
+        assert!(one >= 27, "count at {one}, expected near the right edge");
+    }
+
+    #[test]
+    fn opening_editor_does_not_jump_scroll() {
+        let mut git = MockGitPort::new();
+        git.expect_root().returning(|| Ok("/repo".into()));
+        git.expect_changed_diff().returning(|| Ok(String::new()));
+        git.expect_untracked()
+            .returning(|| Ok(vec!["long.txt".into()]));
+        let text: String = (1..=60).map(|i| format!("line {i}\n")).collect();
+        git.expect_read_file()
+            .returning(move |_| Ok(Some(text.clone())));
+        let session = Session::open(Box::new(git)).unwrap();
+        let mut syntax = MockSyntaxPort::new();
+        syntax.expect_highlight().returning(|_, _| vec![]);
+        let mut tui = Tui::new(session, IconSet::Unicode, Box::new(syntax), Scheme::Light);
+        tui.show_tree = false;
+        tui.pane = Pane::Diff;
+        tui.cursor = 40; // scrolled well past the first screen
+        let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
+        terminal.draw(|f| tui.draw(f)).unwrap();
+        let top = |t: &Terminal<TestBackend>| -> String {
+            (0..40)
+                .map(|x| t.backend().buffer()[(x, 0)].symbol())
+                .collect()
+        };
+        let before = top(&terminal);
+        tui.open_line_editor();
+        terminal.draw(|f| tui.draw(f)).unwrap();
+        assert_eq!(before, top(&terminal), "opening the editor must not scroll");
     }
 }

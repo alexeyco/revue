@@ -67,6 +67,14 @@ impl IconSet {
             IconSet::Unicode => "\u{2713}", // ✓
         }
     }
+
+    /// Right-pointing arrow head used to taper the explorer cursor strip.
+    pub fn arrow_right(self) -> &'static str {
+        match self {
+            IconSet::Nerd => "\u{E0B0}",    //
+            IconSet::Unicode => "\u{25B6}", // ▶
+        }
+    }
 }
 
 fn nerd_file(path: &str) -> &'static str {
