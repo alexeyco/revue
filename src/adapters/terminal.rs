@@ -1213,29 +1213,51 @@ impl Tui {
     }
 
     fn draw_help(&self, f: &mut ratatui::Frame, area: Rect) {
-        let rows = [
-            ("Tab / C-p", "switch pane"),
-            ("Up / Down", "move cursor"),
-            ("[ / ]", "previous / next hunk"),
-            ("Enter", "open file / comment line"),
-            ("Space", "toggle reviewed; mark advances"),
-            ("1 / 2", "changed / all"),
-            ("u", "toggle untracked"),
-            ("f", "annotated only"),
-            ("F", "hide reviewed"),
-            ("w", "word wrap"),
-            ("t", "toggle explorer"),
-            ("< / >", "explorer width"),
-            ("R", "refresh"),
-            ("a / A", "comment line / file"),
-            ("d", "delete comment"),
-            ("@", "comment list"),
-            ("?", "this help"),
-            ("q", "quit & send"),
-            ("C-c", "discard"),
+        // Grouped like docs/keys.md; plain text, no color coding.
+        let sections: [(&str, &[(&str, &str)]); 5] = [
+            (
+                "Navigation",
+                &[
+                    ("Up / Down", "move cursor"),
+                    ("[ / ]", "previous / next hunk"),
+                    ("Tab / C-p", "switch pane"),
+                    ("Enter", "open file / comment line"),
+                    ("< / >", "explorer width"),
+                    ("t", "toggle explorer"),
+                ],
+            ),
+            (
+                "Modes & filters",
+                &[
+                    ("1 / 2", "changed / all"),
+                    ("u", "toggle untracked"),
+                    ("f", "annotated only"),
+                    ("F", "hide reviewed"),
+                    ("R", "refresh"),
+                ],
+            ),
+            (
+                "Annotations",
+                &[
+                    ("a / A", "comment line / file"),
+                    ("d", "delete comment"),
+                    ("@", "comment list"),
+                    ("Space", "toggle reviewed; mark advances"),
+                ],
+            ),
+            ("View & help", &[("w", "word wrap"), ("?", "this help")]),
+            (
+                "Leaving",
+                &[
+                    ("q", "quit & send"),
+                    ("C-c", "discard"),
+                    ("Esc", "close popup / cancel edit"),
+                ],
+            ),
         ];
+        let row_count: usize = sections.iter().map(|(_, rows)| rows.len() + 1).sum();
         let w = 50.min(area.width.saturating_sub(4));
-        let h = (rows.len() as u16 + 2).min(area.height.saturating_sub(4));
+        let h = (row_count as u16 + 2).min(area.height.saturating_sub(4));
         let popup = Rect {
             x: area.x + (area.width.saturating_sub(w)) / 2,
             y: area.y + (area.height.saturating_sub(h)) / 2,
@@ -1243,20 +1265,21 @@ impl Tui {
             height: h,
         };
         f.render_widget(Clear, popup);
-        let lines: Vec<Line> = rows
-            .iter()
-            .map(|(k, d)| {
-                Line::from(vec![
-                    Span::styled(
-                        format!(" {k:<10}"),
-                        Style::default()
-                            .fg(self.pal.cyan)
-                            .add_modifier(Modifier::BOLD),
-                    ),
+        let mut lines: Vec<Line> = Vec::new();
+        for (title, rows) in sections {
+            lines.push(Line::from(Span::styled(
+                format!(" {title}"),
+                Style::default()
+                    .fg(self.pal.text)
+                    .add_modifier(Modifier::BOLD),
+            )));
+            for (k, d) in rows {
+                lines.push(Line::from(vec![
+                    Span::styled(format!(" {k:<10}"), Style::default().fg(self.pal.gray)),
                     Span::styled(*d, Style::default().fg(self.pal.text)),
-                ])
-            })
-            .collect();
+                ]));
+            }
+        }
         let block = Block::default()
             .borders(Borders::ALL)
             .title("Keys (Esc close)");
@@ -1724,5 +1747,38 @@ mod tests {
         tui.cursor = 0;
         tui.on_key(key(']'));
         assert_eq!(tui.cursor, 0);
+    }
+
+    #[test]
+    fn help_popup_is_grouped_and_uncolored() {
+        let mut tui = tui_with_note(Scheme::Light);
+        tui.help_open = true;
+        let mut terminal = Terminal::new(TestBackend::new(80, 32)).unwrap();
+        terminal.draw(|f| tui.draw(f)).unwrap();
+        let buf = terminal.backend().buffer();
+        let text: String = (0..32)
+            .map(|y| (0..80).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        for header in [
+            "Navigation",
+            "Modes & filters",
+            "Annotations",
+            "View & help",
+            "Leaving",
+        ] {
+            assert!(text.contains(header), "missing section {header}");
+        }
+        // The popup (50x27 centered in 80x32) carries no color coding:
+        // keys are dimmed gray, descriptions plain text.
+        let pal = palette(Scheme::Light);
+        for y in 2..29 {
+            for x in 15..65 {
+                assert_ne!(buf[(x, y)].fg, pal.cyan, "help popup must stay plain");
+            }
+        }
+        // First key row ("Up / Down") sits under the Navigation header.
+        assert_eq!(buf[(17, 4)].fg, pal.gray);
+        assert_eq!(buf[(27, 4)].fg, pal.text);
     }
 }

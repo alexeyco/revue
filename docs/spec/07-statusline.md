@@ -57,7 +57,7 @@ The TUI SHALL show only `? help` as the key hint and open a cheat sheet on `?`.
 #### Cheat sheet
 
 - **WHEN** `?` is pressed
-- **THEN** a popup lists every bound key; `Esc` or `?` closes it
+- **THEN** a popup lists every bound key grouped into sections (Navigation, Modes & filters, Annotations, View & help, Leaving), with bold section headers, dimmed keys, and plain descriptions — no color coding; `Esc` or `?` closes it
 
 #### No unbound keys
 

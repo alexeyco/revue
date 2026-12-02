@@ -14,7 +14,7 @@ First release: the revue plugin for Rex.
 - Rust TUI with `Changed`/`All` modes, a hierarchical explorer, and a color-only diff (single right-aligned line number, no `+`/`-` signs) with a fast ported syntax lexer, word wrap, and hunk jumps (`[`/`]`).
 - Line and file annotations with an in-place editor, a colored thread and `↳` hook linking note to line, hunk-range expansion, and an annotation list (`@`).
 - Reviewed marking (`Space` toggles; marking advances to the next file), a hide-reviewed filter (`F`), and a centered review-complete prompt.
-- Transparent statusline with the mode, `F`/`f`/`w` toggle indicators, counts, and a `?` cheat sheet.
+- Transparent statusline with the mode, `F`/`f`/`w` toggle indicators, counts, and a sectioned `?` cheat sheet.
 - One-message delivery to the origin agent on close (`q` sends, `ctrl+c` discards).
 - Nested repositories: changes inside ignored sub-repositories are aggregated with root-relative paths.
 - Adaptive light/dark scheme and Nerd Font icons with a Unicode fallback.
