@@ -1,11 +1,10 @@
 #!/bin/sh
 # Integration check for the revue loop against a live Rex server.
 #
-# Usage: scripts/verify-loop.sh ORIGIN_BLOCK
-# Press cmd+shift+r in the origin tab first (the wrapper sleeps 3s before
-# delivering); this captures the origin block's screen and looks for the
-# delivered note. M0 expects TEST-NOTE; later milestones pass the note text
-# as the second argument.
+# Usage: scripts/verify-loop.sh ORIGIN_BLOCK [NOTE]
+# Press cmd+shift+r in the origin tab first; the wrapper delivers as soon as
+# the TUI exits, and this captures the origin block's screen for up to 10s
+# looking for the delivered note. The note text defaults to TEST-NOTE.
 set -eu
 
 find_rex() {
