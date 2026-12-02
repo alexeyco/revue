@@ -1,0 +1,1227 @@
+//! Inbound terminal adapter: crossterm events -> session use cases, ratatui
+//! rendering. Holds view state only; business rules live in the session.
+//! Renders to stderr so stdout stays free for the delivery message.
+
+use std::io;
+use std::time::Duration;
+
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::execute;
+use crossterm::terminal::{
+    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+};
+use ratatui::Terminal;
+use ratatui::backend::CrosstermBackend;
+use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+
+use crate::core::application::ports::SyntaxPort;
+use crate::core::application::session::Session;
+use crate::core::domain::annotation::Kind;
+use crate::core::domain::diff::LineKind;
+use crate::core::domain::filter::FilterMode;
+use crate::core::domain::icons::IconSet;
+use crate::core::domain::syntax::Role;
+use crate::core::domain::tree::{self, TreeRow};
+
+/// Terminal appearance scheme (detected by the wrapper, passed via --scheme).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scheme {
+    Light,
+    Dark,
+}
+
+/// Scheme-dependent accent colors + explorer backing. Base text, syntax and
+/// gutters use terminal colors (Reset/ANSI) and adapt on their own.
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub green: Color,
+    pub red: Color,
+    pub yellow: Color,
+    pub cyan: Color,
+    pub gray: Color,
+    pub text: Color,
+    pub explorer_bg: Color,
+    pub sel_active: Color,
+    pub sel_inactive: Color,
+    pub sel_added: Color,
+    pub sel_removed: Color,
+    pub dir: Color,
+    pub added_bg: Color,
+    pub removed_bg: Color,
+    pub added_gut: Color,
+    pub removed_gut: Color,
+    pub context_gut: Color,
+    pub num_added: Color,
+    pub num_removed: Color,
+    pub num_context: Color,
+    pub note: Color,
+}
+
+pub fn palette(scheme: Scheme) -> Palette {
+    match scheme {
+        // GitHub-dark-inspired: soft muted red/green tints, pleasant on dark.
+        Scheme::Dark => Palette {
+            green: Color::Rgb(63, 185, 80),
+            red: Color::Rgb(248, 81, 73),
+            yellow: Color::Rgb(210, 153, 34),
+            cyan: Color::Rgb(57, 197, 207),
+            gray: Color::Rgb(110, 118, 129),
+            text: Color::Rgb(230, 237, 243),
+            explorer_bg: Color::Rgb(22, 27, 34),
+            sel_active: Color::Rgb(33, 38, 45),
+            sel_inactive: Color::Rgb(26, 31, 38),
+            sel_added: Color::Rgb(40, 92, 58),
+            sel_removed: Color::Rgb(98, 48, 44),
+            dir: Color::Rgb(88, 166, 255),
+            added_bg: Color::Rgb(22, 48, 36),
+            removed_bg: Color::Rgb(48, 26, 24),
+            added_gut: Color::Rgb(32, 72, 46),
+            removed_gut: Color::Rgb(76, 38, 36),
+            context_gut: Color::Rgb(22, 27, 34),
+            num_added: Color::Rgb(63, 185, 80),
+            num_removed: Color::Rgb(248, 81, 73),
+            num_context: Color::Rgb(110, 118, 129),
+            note: Color::Rgb(227, 179, 65),
+        },
+        // GitHub-light pastels (as in the reference screenshot).
+        Scheme::Light => Palette {
+            green: Color::Rgb(26, 127, 55),
+            red: Color::Rgb(207, 34, 46),
+            yellow: Color::Rgb(154, 103, 0),
+            cyan: Color::Rgb(27, 124, 131),
+            gray: Color::Rgb(110, 119, 129),
+            text: Color::Rgb(31, 35, 40),
+            explorer_bg: Color::Rgb(246, 248, 250),
+            sel_active: Color::Rgb(221, 225, 230),
+            sel_inactive: Color::Rgb(234, 238, 242),
+            sel_added: Color::Rgb(186, 208, 186),
+            sel_removed: Color::Rgb(226, 196, 192),
+            dir: Color::Rgb(9, 105, 218),
+            added_bg: Color::Rgb(220, 232, 220),
+            removed_bg: Color::Rgb(242, 226, 223),
+            added_gut: Color::Rgb(205, 222, 205),
+            removed_gut: Color::Rgb(232, 210, 207),
+            context_gut: Color::Rgb(234, 238, 242),
+            num_added: Color::Rgb(26, 127, 55),
+            num_removed: Color::Rgb(207, 34, 46),
+            num_context: Color::Rgb(110, 119, 129),
+            note: Color::Rgb(164, 126, 0),
+        },
+    }
+}
+
+/// File-icon color by type (nvchad / nvim-web-devicons palette).
+fn file_icon_color(path: &str) -> Color {
+    let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+    if name == "dockerfile" {
+        return Color::Rgb(69, 150, 206);
+    }
+    if name == "makefile" || name == "gnumakefile" {
+        return Color::Rgb(160, 116, 196);
+    }
+    if name.starts_with(".git") {
+        return Color::Rgb(232, 77, 49);
+    }
+    let ext = name.rsplit('.').next().unwrap_or("");
+    let rgb = match ext {
+        "rs" => (222, 165, 132),
+        "lua" => (81, 160, 207),
+        "js" | "mjs" | "cjs" | "json" => (203, 203, 65),
+        "jsx" | "tsx" => (97, 218, 251),
+        "ts" => (81, 154, 186),
+        "vue" => (66, 184, 131),
+        "css" | "scss" | "less" => (86, 182, 194),
+        "html" | "xml" | "svg" => (227, 76, 38),
+        "md" | "markdown" => (81, 154, 186),
+        "py" => (53, 114, 165),
+        "go" => (0, 173, 216),
+        "sh" | "bash" | "zsh" | "fish" => (137, 224, 81),
+        "toml" => (156, 66, 33),
+        "yaml" | "yml" => (203, 23, 30),
+        "c" | "h" | "cpp" | "cc" | "hpp" | "cs" | "java" | "kt" | "swift" | "php" | "scala" => {
+            (81, 154, 186)
+        }
+        "sql" => (218, 216, 216),
+        "lock" => (125, 137, 145),
+        _ => (109, 128, 134),
+    };
+    Color::Rgb(rgb.0, rgb.1, rgb.2)
+}
+
+/// How the review ended.
+pub struct Exit {
+    pub send: bool,
+    pub message: String,
+}
+
+#[derive(PartialEq)]
+enum Pane {
+    Tree,
+    Diff,
+}
+
+/// A single-line inline editor.
+struct Editor {
+    file: String,
+    line: usize,
+    kind: Kind,
+    text: String,
+}
+
+pub struct Tui {
+    session: Session,
+    icons: IconSet,
+    pal: Palette,
+    syntax: Box<dyn SyntaxPort>,
+    highlighted: Vec<Vec<(Role, String)>>,
+    hl_key: Option<(String, u64)>,
+    tree_rows: Vec<TreeRow>,
+    file_order: Vec<String>,
+    num_width: usize,
+    pane: Pane,
+    file_idx: usize,
+    cursor: usize,
+    tree_width: u16,
+    show_tree: bool,
+    wrap: bool,
+    editor: Option<Editor>,
+    list_open: bool,
+    list_idx: usize,
+}
+
+impl Tui {
+    pub fn new(
+        session: Session,
+        icons: IconSet,
+        syntax: Box<dyn SyntaxPort>,
+        scheme: Scheme,
+    ) -> Self {
+        let mut tui = Self {
+            session,
+            icons,
+            pal: palette(scheme),
+            syntax,
+            highlighted: Vec::new(),
+            hl_key: None,
+            tree_rows: Vec::new(),
+            file_order: Vec::new(),
+            num_width: 3,
+            pane: Pane::Tree,
+            file_idx: 0,
+            cursor: 0,
+            tree_width: 30,
+            show_tree: true,
+            wrap: true,
+            editor: None,
+            list_open: false,
+            list_idx: 0,
+        };
+        tui.rebuild_tree();
+        tui
+    }
+
+    /// Rebuild the tree from the visible files (mode + tree filters), keeping
+    /// the cursor on a valid file.
+    fn rebuild_tree(&mut self) {
+        let paths: Vec<String> = self
+            .session
+            .visible_files()
+            .iter()
+            .map(|f| f.path.clone())
+            .collect();
+        self.tree_rows = tree::build_tree(&paths);
+        self.file_order = tree::file_order(&self.tree_rows);
+        if self.file_idx >= self.file_order.len() {
+            self.file_idx = self.file_order.len().saturating_sub(1);
+        }
+        self.refresh_num_width();
+        self.load_selected();
+    }
+
+    /// Gutter width from the longest displayed file (min 3), recomputed at
+    /// start / mode switch / refresh so the column is stable across files.
+    fn refresh_num_width(&mut self) {
+        let max_ln = self
+            .session
+            .visible_files()
+            .iter()
+            .flat_map(|f| f.lines())
+            .filter_map(|l| l.new_line.or(l.old_line))
+            .max()
+            .unwrap_or(0);
+        self.num_width = max_ln.to_string().len().max(3);
+    }
+
+    /// Lazily load the selected file's content (all mode) and highlight it,
+    /// caching by (file, snapshot version) so annotations/navigation do not
+    /// re-highlight unchanged content.
+    fn load_selected(&mut self) {
+        if let Some(path) = self.selected_file().map(|s| s.to_string()) {
+            self.session.ensure_loaded(&path);
+            self.refresh_num_width();
+            let key = (path.clone(), self.session.version);
+            if self.hl_key.as_ref() != Some(&key) {
+                let lines: Vec<String> = self.diff_lines().iter().map(|l| l.text.clone()).collect();
+                self.highlighted = self.syntax.highlight(&path, &lines);
+                self.hl_key = Some(key);
+            }
+        } else {
+            self.highlighted.clear();
+            self.hl_key = None;
+        }
+    }
+
+    fn files(&self) -> Vec<&str> {
+        self.file_order.iter().map(|s| s.as_str()).collect()
+    }
+
+    fn selected_file(&self) -> Option<&str> {
+        self.files().get(self.file_idx).copied()
+    }
+
+    fn diff_lines(&self) -> Vec<&crate::core::domain::diff::DiffLine> {
+        match self.selected_file().and_then(|p| self.session.file(p)) {
+            Some(f) => f.lines().collect(),
+            None => vec![],
+        }
+    }
+
+    pub fn run(&mut self) -> Result<Exit, String> {
+        enable_raw_mode().map_err(|e| e.to_string())?;
+        let mut stdout = io::stdout();
+        execute!(stdout, EnterAlternateScreen).map_err(|e| e.to_string())?;
+        let backend = CrosstermBackend::new(stdout);
+        let mut terminal = Terminal::new(backend).map_err(|e| e.to_string())?;
+
+        let result = self.event_loop(&mut terminal);
+
+        disable_raw_mode().ok();
+        execute!(terminal.backend_mut(), LeaveAlternateScreen).ok();
+        result
+    }
+
+    fn event_loop(
+        &mut self,
+        terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    ) -> Result<Exit, String> {
+        terminal.draw(|f| self.draw(f)).map_err(|e| e.to_string())?;
+        loop {
+            // Idle: no redraw. Only key/resize events trigger a redraw.
+            if !event::poll(Duration::from_millis(500)).map_err(|e| e.to_string())? {
+                continue;
+            }
+            match event::read().map_err(|e| e.to_string())? {
+                Event::Key(key) => {
+                    if let Some(exit) = self.on_key(key) {
+                        return Ok(exit);
+                    }
+                    terminal.draw(|f| self.draw(f)).map_err(|e| e.to_string())?;
+                }
+                Event::Resize(_, _) => {
+                    terminal.draw(|f| self.draw(f)).map_err(|e| e.to_string())?;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Returns Some(exit) when the review should end.
+    fn on_key(&mut self, key: KeyEvent) -> Option<Exit> {
+        // Global quit keys.
+        if key.code == KeyCode::Char('q') && self.editor.is_none() && !self.list_open {
+            return Some(Exit {
+                send: true,
+                message: self.session.delivery(),
+            });
+        }
+        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            return Some(Exit {
+                send: false,
+                message: String::new(),
+            });
+        }
+
+        // Editor owns the keyboard.
+        if let Some(ed) = self.editor.as_mut() {
+            match key.code {
+                KeyCode::Esc => self.editor = None,
+                KeyCode::Enter => {
+                    let ed = self.editor.take().unwrap();
+                    if ed.line == 0 {
+                        self.session.annotate_file(&ed.file, &ed.text);
+                    } else {
+                        self.session
+                            .annotate_line(&ed.file, ed.line, ed.kind, &ed.text);
+                    }
+                    self.rebuild_tree();
+                }
+                KeyCode::Backspace => {
+                    ed.text.pop();
+                }
+                KeyCode::Char(c) => ed.text.push(c),
+                _ => {}
+            }
+            return None;
+        }
+
+        // Annotation list popup.
+        if self.list_open {
+            let count = self.session.annotations.len();
+            match key.code {
+                KeyCode::Esc => self.list_open = false,
+                KeyCode::Down => self.list_idx = (self.list_idx + 1).min(count.saturating_sub(1)),
+                KeyCode::Up => self.list_idx = self.list_idx.saturating_sub(1),
+                KeyCode::Enter => self.jump_to_list_item(),
+                _ => {}
+            }
+            return None;
+        }
+
+        match key.code {
+            KeyCode::Char('@') => {
+                if !self.session.annotations.is_empty() {
+                    self.list_open = true;
+                    self.list_idx = 0;
+                }
+            }
+            KeyCode::Tab => self.flip_pane(),
+            KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => self.flip_pane(),
+            KeyCode::Char('t') => self.show_tree = !self.show_tree,
+            KeyCode::Char('w') => self.wrap = !self.wrap,
+            KeyCode::Char('1') => {
+                self.session.set_mode(FilterMode::Unstaged);
+                self.rebuild_tree();
+            }
+            KeyCode::Char('2') => {
+                self.session.set_mode(FilterMode::Staged);
+                self.rebuild_tree();
+            }
+            KeyCode::Char('3') => {
+                self.session.set_mode(FilterMode::All);
+                self.rebuild_tree();
+            }
+            KeyCode::Char('u') => {
+                self.session.toggle_untracked();
+                self.rebuild_tree();
+            }
+            KeyCode::Char('f') => {
+                self.session.toggle_annotated_only();
+                self.rebuild_tree();
+            }
+            KeyCode::Char('F') => {
+                self.session.toggle_hide_reviewed();
+                self.rebuild_tree();
+            }
+            KeyCode::Char('R') => {
+                self.session.refresh();
+                self.rebuild_tree();
+            }
+            KeyCode::Char('<') => self.tree_width = self.tree_width.saturating_sub(2).max(16),
+            KeyCode::Char('>') => self.tree_width = (self.tree_width + 2).min(60),
+            KeyCode::Down => self.move_down(),
+            KeyCode::Up => self.move_up(),
+            KeyCode::Enter => {
+                if self.pane == Pane::Tree {
+                    self.pane = Pane::Diff;
+                    self.cursor = 0;
+                } else {
+                    self.open_line_editor();
+                }
+            }
+            KeyCode::Char('a') => self.open_line_editor(),
+            KeyCode::Char('A') => self.open_file_editor(),
+            KeyCode::Char('d') => self.delete_at_cursor(),
+            KeyCode::Char(' ') => {
+                if let Some(file) = self.selected_file().map(|s| s.to_string()) {
+                    let hidden = self.session.hide_reviewed;
+                    self.session.mark_reviewed(&file);
+                    self.rebuild_tree();
+                    // In the diff pane, advance to the next visible file from its
+                    // top; if the mark hid the current one, the next is already at
+                    // the same index after the rebuild.
+                    if self.pane == Pane::Diff && !self.files().is_empty() {
+                        if !hidden {
+                            let n = self.files().len();
+                            self.file_idx = (self.file_idx + 1).min(n - 1);
+                        }
+                        self.cursor = 0;
+                        self.load_selected();
+                    }
+                }
+            }
+            KeyCode::Esc => {}
+            _ => {}
+        }
+        None
+    }
+
+    fn flip_pane(&mut self) {
+        self.pane = if self.pane == Pane::Tree {
+            Pane::Diff
+        } else {
+            Pane::Tree
+        };
+    }
+
+    fn move_down(&mut self) {
+        if self.pane == Pane::Tree {
+            self.file_idx = (self.file_idx + 1).min(self.files().len().saturating_sub(1));
+            self.cursor = 0;
+            self.load_selected();
+        } else {
+            let n = self.diff_lines().len();
+            self.cursor = (self.cursor + 1).min(n.saturating_sub(1));
+        }
+    }
+
+    fn move_up(&mut self) {
+        if self.pane == Pane::Tree {
+            self.file_idx = self.file_idx.saturating_sub(1);
+            self.cursor = 0;
+            self.load_selected();
+        } else {
+            self.cursor = self.cursor.saturating_sub(1);
+        }
+    }
+
+    fn cursor_target(&self) -> Option<(String, usize, Kind)> {
+        let file = self.selected_file()?.to_string();
+        let lines = self.diff_lines();
+        let line = lines.get(self.cursor)?;
+        let (num, kind) = match line.kind {
+            LineKind::Removed => (line.old_line?, Kind::Removed),
+            LineKind::Added => (line.new_line?, Kind::Added),
+            LineKind::Context => (line.new_line?, Kind::Context),
+        };
+        Some((file, num, kind))
+    }
+
+    fn open_line_editor(&mut self) {
+        if self.pane != Pane::Diff {
+            return;
+        }
+        if let Some((file, line, kind)) = self.cursor_target() {
+            let prefill = self
+                .session
+                .annotations
+                .get(&file, line, kind)
+                .map(|a| a.text.clone())
+                .unwrap_or_default();
+            self.editor = Some(Editor {
+                file,
+                line,
+                kind,
+                text: prefill,
+            });
+        }
+    }
+
+    fn open_file_editor(&mut self) {
+        if let Some(file) = self.selected_file() {
+            let prefill = self
+                .session
+                .annotations
+                .get(file, 0, Kind::File)
+                .map(|a| a.text.clone())
+                .unwrap_or_default();
+            self.editor = Some(Editor {
+                file: file.into(),
+                line: 0,
+                kind: Kind::File,
+                text: prefill,
+            });
+        }
+    }
+
+    fn delete_at_cursor(&mut self) {
+        if let Some((file, line, kind)) = self.cursor_target() {
+            self.session.delete(&file, line, kind);
+            self.rebuild_tree();
+        }
+    }
+
+    fn jump_to_list_item(&mut self) {
+        let ordered = self.session.annotations.ordered();
+        if let Some(ann) = ordered.get(self.list_idx)
+            && let Some(idx) = self.files().iter().position(|p| *p == ann.file)
+        {
+            self.file_idx = idx;
+            self.pane = Pane::Diff;
+            self.load_selected();
+        }
+        self.list_open = false;
+    }
+
+    fn draw(&self, f: &mut ratatui::Frame) {
+        let area = f.area();
+        let rows = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Min(1), Constraint::Length(1)])
+            .split(area);
+        let (main, status) = (rows[0], rows[1]);
+        if self.show_tree {
+            let cols = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Length(self.tree_width), Constraint::Min(10)])
+                .split(main);
+            self.draw_tree(f, cols[0]);
+            self.draw_diff(f, cols[1]);
+        } else {
+            self.draw_diff(f, main);
+        }
+        self.draw_statusline(f, status);
+        if self.list_open {
+            self.draw_list(f, area);
+        }
+    }
+
+    fn draw_tree(&self, f: &mut ratatui::Frame, area: Rect) {
+        use unicode_width::UnicodeWidthStr;
+        let focused = self.pane == Pane::Tree;
+        let width = area.width as usize;
+        let selected = self.selected_file();
+        let mut lines: Vec<Line> = Vec::new();
+        for row in &self.tree_rows {
+            let is_sel = !row.is_dir && selected == Some(row.path.as_str());
+            let reviewed = !row.is_dir && self.session.reviewed.contains(&row.path);
+            // Selection is a subtle backing that preserves the row's colors.
+            let sel_bg = if is_sel {
+                Some(if focused {
+                    self.pal.sel_active
+                } else {
+                    self.pal.sel_inactive
+                })
+            } else {
+                None
+            };
+            let bg = |s: Style| match sel_bg {
+                Some(b) => {
+                    let s = s.bg(b);
+                    match s.fg {
+                        None => s.fg(self.pal.gray),
+                        _ => s,
+                    }
+                }
+                None => s,
+            };
+            let (icon, icon_color, name_color) = if row.is_dir {
+                (self.icons.folder(), self.pal.dir, self.pal.dir)
+            } else if reviewed {
+                (self.icons.reviewed(), self.pal.gray, self.pal.gray)
+            } else {
+                (
+                    self.icons.file(&row.path),
+                    file_icon_color(&row.path),
+                    self.pal.text,
+                )
+            };
+            let mut spans = vec![
+                Span::styled(row.prefix.clone(), bg(Style::default())),
+                Span::styled(icon, bg(Style::default().fg(icon_color))),
+                Span::styled(" ", bg(Style::default())),
+                Span::styled(row.name.clone(), bg(Style::default().fg(name_color))),
+            ];
+            let mut text_w = row.prefix.width() + icon.width() + 1 + row.name.width();
+            if !row.is_dir {
+                let count = self.session.annotations.count_for(&row.path);
+                if count > 0 {
+                    let tail = format!(" {}{}", self.icons.comment(), count);
+                    text_w += tail.width();
+                    spans.push(Span::styled(tail, bg(Style::default().fg(self.pal.cyan))));
+                }
+            }
+            if is_sel && text_w < width {
+                spans.push(Span::styled(
+                    " ".repeat(width - text_w),
+                    bg(Style::default()),
+                ));
+            }
+            lines.push(Line::from(spans));
+        }
+        if self.tree_rows.is_empty() {
+            lines.push(Line::from("No files"));
+        }
+        f.render_widget(
+            Paragraph::new(lines)
+                .style(Style::default().fg(self.pal.gray).bg(self.pal.explorer_bg)),
+            area,
+        );
+    }
+
+    fn draw_diff(&self, f: &mut ratatui::Frame, area: Rect) {
+        use unicode_width::UnicodeWidthStr;
+        let focused = self.pane == Pane::Diff;
+        let inner = area;
+
+        let lines = self.diff_lines();
+        if lines.is_empty() {
+            f.render_widget(Paragraph::new("No changes in this mode"), inner);
+            return;
+        }
+        let height = inner.height as usize;
+        let nw = self.num_width;
+        let gw = nw + 2; // left thread + number + separator
+        let avail = (inner.width as usize).saturating_sub(gw);
+        // Notes hang off the code text's left edge via a hook-arrow glyph.
+        let hook = "\u{21B3}"; // ↳
+        let note_pre = gw + hook.width() + 1;
+        let note_avail = (inner.width as usize).saturating_sub(note_pre).max(1);
+
+        struct Meta {
+            line_bg: Option<Color>,
+            gut_bg: Option<Color>,
+            sel: Color,
+            num_s: String,
+            num_color: Color,
+            thread: bool,
+            dim: bool,
+        }
+        // Expand logical lines into visual rows (wrap), tagging each with its
+        // logical line so scrolling and the cursor operate in visual rows.
+        let mut meta: Vec<Meta> = Vec::new();
+        let mut vrows: Vec<VisualRow> = Vec::new();
+        for (i, dl) in lines.iter().enumerate() {
+            let target = self.line_target(dl);
+            let saved = target.as_ref().and_then(|(file, line, kind)| {
+                self.session
+                    .annotations
+                    .get(file, *line, *kind)
+                    .map(|a| a.text.clone())
+            });
+            // While the inline editor is open on this line, it replaces the
+            // saved note and renders in place with a caret.
+            let editing = match (&self.editor, &target) {
+                (Some(ed), Some((file, line, kind))) => {
+                    ed.line != 0 && ed.file == *file && ed.line == *line && ed.kind == *kind
+                }
+                _ => false,
+            };
+            let ann = if editing {
+                Some(self.editor.as_ref().unwrap().text.clone())
+            } else {
+                saved
+            };
+            let has_ann = ann.is_some();
+            // The note row shares the target line's tint so they read as linked.
+            let (line_bg, gut_bg) = match dl.kind {
+                LineKind::Added => (Some(self.pal.added_bg), Some(self.pal.added_gut)),
+                LineKind::Removed => (Some(self.pal.removed_bg), Some(self.pal.removed_gut)),
+                LineKind::Context => (None, Some(self.pal.context_gut)),
+            };
+            let num = match dl.kind {
+                LineKind::Removed => dl.old_line.or(dl.new_line),
+                _ => dl.new_line.or(dl.old_line),
+            };
+            let num_s = num
+                .map(|n| format!("{:>nw$}", n))
+                .unwrap_or_else(|| " ".repeat(nw));
+            let num_color = match dl.kind {
+                LineKind::Added => self.pal.num_added,
+                LineKind::Removed => self.pal.num_removed,
+                LineKind::Context => self.pal.num_context,
+            };
+            let content: Vec<(Color, String)> = match self.highlighted.get(i) {
+                Some(hl) => hl
+                    .iter()
+                    .map(|(r, t)| (role_color(*r, self.pal.text), t.clone()))
+                    .collect(),
+                None => vec![(self.pal.text, dl.text.clone())],
+            };
+            let rows = if self.wrap && avail > 0 {
+                wrap_spans(content, avail)
+            } else {
+                vec![content]
+            };
+            for (r, row) in rows.into_iter().enumerate() {
+                vrows.push((i, r == 0, false, false, row));
+            }
+            if let Some(text) = &ann {
+                let nrows = wrap_spans(vec![(self.pal.note, text.clone())], note_avail);
+                let n = nrows.len();
+                for (r, row) in nrows.into_iter().enumerate() {
+                    vrows.push((i, r == 0, true, editing && r + 1 == n, row));
+                }
+            }
+            meta.push(Meta {
+                line_bg,
+                gut_bg,
+                sel: match dl.kind {
+                    LineKind::Added => self.pal.sel_added,
+                    LineKind::Removed => self.pal.sel_removed,
+                    LineKind::Context => self.pal.sel_active,
+                },
+                num_s,
+                num_color,
+                thread: has_ann,
+                dim: dl.kind == LineKind::Removed,
+            });
+        }
+
+        let cursor_v = vrows
+            .iter()
+            .position(|(li, first, note, _, _)| *li == self.cursor && *first && !*note)
+            .unwrap_or(0);
+        let total = vrows.len();
+        let mut start = cursor_v
+            .saturating_sub(height / 2)
+            .min(total.saturating_sub(height));
+        // Keep the inline editor's caret row on screen while typing.
+        if let Some(last) = vrows.iter().rposition(|(_, _, note, cur, _)| *note && *cur) {
+            start = start.min(last.saturating_sub(height.saturating_sub(1)));
+        }
+        let mut out: Vec<Line> = Vec::new();
+        let mut caret_pos: Option<(u16, u16)> = None;
+        for (row_idx, (li, first, note, ed_caret, content)) in
+            vrows[start..(start + height).min(total)].iter().enumerate()
+        {
+            let m = &meta[*li];
+            if *note {
+                // The note row mirrors the code row: the number columns keep the
+                // gutter tint, the content keeps the line tint (context lines
+                // borrow their neutral gutter tone for both).
+                let tint = m.line_bg.or(m.gut_bg);
+                // Rex drops a truecolor background when the SGR resets the
+                // foreground (39;48;2;...), so blank spans carry an explicit fg.
+                let shade = |s: Style, b: Option<Color>| match b {
+                    Some(b) => {
+                        let s = s.bg(b);
+                        match s.fg {
+                            None | Some(Color::Reset) => s.fg(self.pal.gray),
+                            _ => s,
+                        }
+                    }
+                    None => s,
+                };
+                let nbg = |s: Style| shade(s, tint);
+                let gbg = |s: Style| shade(s, m.gut_bg);
+                let mut spans = Vec::new();
+                let mut w = gw;
+                // Column 0 is the blue thread; number columns keep the gutter
+                // tint, the separator (before the hook) uses the plain line tint.
+                spans.push(Span::styled(
+                    " ",
+                    shade(Style::default(), Some(self.pal.note)),
+                ));
+                spans.push(Span::styled(" ".repeat(nw), gbg(Style::default())));
+                spans.push(Span::styled(" ", nbg(Style::default())));
+                let pad = hook.width() + 1;
+                if *first {
+                    spans.push(Span::styled(
+                        hook,
+                        nbg(Style::default()
+                            .fg(self.pal.note)
+                            .add_modifier(Modifier::BOLD)),
+                    ));
+                    spans.push(Span::styled(" ", nbg(Style::default())));
+                } else {
+                    spans.push(Span::styled(" ".repeat(pad), nbg(Style::default())));
+                }
+                w += pad;
+                for (c, t) in content {
+                    w += t.width();
+                    spans.push(Span::styled(
+                        t.clone(),
+                        nbg(Style::default().fg(*c).add_modifier(Modifier::ITALIC)),
+                    ));
+                }
+                if *ed_caret {
+                    // The terminal's own cursor marks the input position.
+                    let x = inner.x + (w as u16).min(inner.width.saturating_sub(1));
+                    caret_pos = Some((x, inner.y + row_idx as u16));
+                }
+                if w < inner.width as usize {
+                    spans.push(Span::styled(
+                        " ".repeat(inner.width as usize - w),
+                        nbg(Style::default()),
+                    ));
+                }
+                out.push(Line::from(spans));
+                continue;
+            }
+            let is_cursor = *li == self.cursor && focused;
+            // As in the note row, blank spans need an explicit fg so Rex keeps
+            // the truecolor background (it drops bg on a 39;48;2;... SGR).
+            let apply = |s: Style, b: Option<Color>| match b {
+                Some(b) => {
+                    let s = s.bg(b);
+                    match s.fg {
+                        None => s.fg(self.pal.gray),
+                        _ => s,
+                    }
+                }
+                None => s,
+            };
+            let bg = |s: Style| apply(s, if is_cursor { Some(m.sel) } else { m.line_bg });
+            let gbg = |s: Style| apply(s, if is_cursor { Some(m.sel) } else { m.gut_bg });
+            // Column 0: a blue thread marks the annotated line and its note rows.
+            let mbg = |s: Style| {
+                if m.thread {
+                    apply(s, Some(self.pal.note))
+                } else {
+                    gbg(s)
+                }
+            };
+            let mut spans = Vec::new();
+            let mut w = 0;
+            if *first {
+                spans.push(Span::styled(" ", mbg(Style::default())));
+                w += 1;
+                spans.push(Span::styled(
+                    m.num_s.clone(),
+                    gbg(Style::default().fg(m.num_color)),
+                ));
+                w += m.num_s.width();
+                spans.push(Span::styled(" ", bg(Style::default())));
+                w += 1;
+            } else {
+                spans.push(Span::styled(" ", mbg(Style::default())));
+                spans.push(Span::styled(" ".repeat(nw), gbg(Style::default())));
+                spans.push(Span::styled(" ", bg(Style::default())));
+                w = gw;
+            }
+            for (c, t) in content {
+                w += t.width();
+                let mut st = Style::default().fg(*c);
+                if m.dim {
+                    st = st.add_modifier(Modifier::DIM);
+                }
+                spans.push(Span::styled(t.clone(), bg(st)));
+            }
+            if (is_cursor || m.line_bg.is_some()) && w < inner.width as usize {
+                spans.push(Span::styled(
+                    " ".repeat(inner.width as usize - w),
+                    bg(Style::default()),
+                ));
+            }
+            out.push(Line::from(spans));
+        }
+        f.render_widget(Paragraph::new(out), inner);
+        if let Some(pos) = caret_pos {
+            f.set_cursor_position(pos);
+        }
+    }
+
+    fn line_target(
+        &self,
+        dl: &crate::core::domain::diff::DiffLine,
+    ) -> Option<(String, usize, Kind)> {
+        let file = self.selected_file()?.to_string();
+        let (num, kind) = match dl.kind {
+            LineKind::Removed => (dl.old_line?, Kind::Removed),
+            LineKind::Added => (dl.new_line?, Kind::Added),
+            LineKind::Context => (dl.new_line?, Kind::Context),
+        };
+        Some((file, num, kind))
+    }
+
+    fn draw_statusline(&self, f: &mut ratatui::Frame, area: Rect) {
+        let mode_color = match self.session.mode {
+            FilterMode::Unstaged => self.pal.cyan,
+            FilterMode::Staged => self.pal.green,
+            FilterMode::All => self.pal.yellow,
+        };
+        let mode = Span::styled(
+            format!("{} {} ", self.icons.mode(), self.session.mode.label()),
+            Style::default().fg(mode_color).add_modifier(Modifier::BOLD),
+        );
+        let wrapped = if self.wrap { "Wrapped" } else { "Nowrap" };
+        let counts = format!(
+            "{} {}  {} {}  {} {}",
+            self.icons.file(""),
+            self.session.files.len(),
+            self.icons.reviewed(),
+            self.session.reviewed.len(),
+            self.icons.comment(),
+            self.session.annotations.len(),
+        );
+        let (hints, hints_color) = if let Some(err) = &self.session.error {
+            (format!(" {} — R retry", err), self.pal.red)
+        } else if let Some(ed) = &self.editor {
+            if ed.line == 0 {
+                (format!(" > {}_", ed.text), self.pal.yellow)
+            } else {
+                (" Enter save · Esc cancel".to_string(), self.pal.yellow)
+            }
+        } else {
+            (
+                " a comment · @ list · 1/2/3 mode · u f/F · R refresh · q send".to_string(),
+                self.pal.gray,
+            )
+        };
+        let hints_span = Span::styled(hints, Style::default().fg(hints_color));
+
+        if self.show_tree {
+            let cols = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Length(self.tree_width), Constraint::Min(0)])
+                .split(area);
+            // Explorer part: mode left, wrapped right.
+            self.status_segment(
+                f,
+                cols[0],
+                Line::from(mode),
+                wrapped,
+                Some(self.pal.explorer_bg),
+            );
+            // Diff part: hints left, counts right.
+            self.status_segment(f, cols[1], Line::from(hints_span), &counts, None);
+        } else {
+            let left = Line::from(vec![mode, hints_span]);
+            let right = format!("{}  {}", wrapped, counts);
+            self.status_segment(f, area, left, &right, None);
+        }
+    }
+
+    /// One statusline segment: `left` pinned left, `right` pinned right.
+    fn status_segment(
+        &self,
+        f: &mut ratatui::Frame,
+        area: Rect,
+        left: Line,
+        right: &str,
+        bg: Option<Color>,
+    ) {
+        use unicode_width::UnicodeWidthStr;
+        let right_w = (right.width() as u16).saturating_add(1);
+        let cols = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Min(0), Constraint::Length(right_w)])
+            .split(area);
+        let mut left_style = Style::default();
+        let mut right_style = Style::default().fg(self.pal.gray);
+        if let Some(bg) = bg {
+            left_style = left_style.bg(bg).fg(self.pal.gray);
+            right_style = right_style.bg(bg);
+        }
+        f.render_widget(Paragraph::new(left).style(left_style), cols[0]);
+        f.render_widget(
+            Paragraph::new(right.to_string()).style(right_style),
+            cols[1],
+        );
+    }
+
+    fn draw_list(&self, f: &mut ratatui::Frame, area: Rect) {
+        let w = 60.min(area.width.saturating_sub(4));
+        let h = 14.min(area.height.saturating_sub(4));
+        let popup = Rect {
+            x: area.x + (area.width.saturating_sub(w)) / 2,
+            y: area.y + (area.height.saturating_sub(h)) / 2,
+            width: w,
+            height: h,
+        };
+        f.render_widget(Clear, popup);
+        let ordered = self.session.annotations.ordered();
+        let mut lines: Vec<Line> = Vec::new();
+        for (i, ann) in ordered.iter().enumerate().take(12) {
+            let style = if i == self.list_idx {
+                Style::default().add_modifier(Modifier::REVERSED)
+            } else {
+                Style::default()
+            };
+            let loc = if ann.line == 0 {
+                "file".to_string()
+            } else {
+                ann.line.to_string()
+            };
+            lines.push(Line::from(Span::styled(
+                format!("{}:{} {}", ann.file, loc, ann.text),
+                style,
+            )));
+        }
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title("Annotations (Esc close)");
+        f.render_widget(Paragraph::new(lines).block(block), popup);
+    }
+}
+
+/// A visual diff row: (logical line, first row of line, is note, shows the
+/// editor caret, content spans).
+type VisualRow = (usize, bool, bool, bool, Vec<(Color, String)>);
+
+/// Word-wrap colored spans into visual rows of at most `width` display columns,
+/// preserving each span's color. Breaks at spaces; over-long words hard-split.
+fn wrap_spans(spans: Vec<(Color, String)>, width: usize) -> Vec<Vec<(Color, String)>> {
+    use unicode_width::UnicodeWidthChar;
+    let w_of = |s: &str| s.chars().map(|c| c.width().unwrap_or(0)).sum::<usize>();
+    // Tokenize into words and space-runs, preserving color.
+    let mut tokens: Vec<(Color, String)> = Vec::new();
+    for (c, text) in spans {
+        let mut cur = String::new();
+        let mut cur_space: Option<bool> = None;
+        for ch in text.chars() {
+            let is_sp = ch == ' ' || ch == '\t';
+            match cur_space {
+                Some(s) if s == is_sp => cur.push(ch),
+                _ => {
+                    if !cur.is_empty() {
+                        tokens.push((c, std::mem::take(&mut cur)));
+                    }
+                    cur_space = Some(is_sp);
+                    cur.push(ch);
+                }
+            }
+        }
+        if !cur.is_empty() {
+            tokens.push((c, cur));
+        }
+    }
+    let mut rows: Vec<Vec<(Color, String)>> = Vec::new();
+    let mut cur: Vec<(Color, String)> = Vec::new();
+    let mut cur_w = 0;
+    for (c, tok) in tokens {
+        let tw = w_of(&tok);
+        let is_sp = tok.starts_with(' ') || tok.starts_with('\t');
+        if is_sp {
+            if cur_w + tw <= width {
+                cur.push((c, tok));
+                cur_w += tw;
+            } else if cur_w > 0 {
+                rows.push(std::mem::take(&mut cur));
+                cur_w = 0;
+            }
+            continue;
+        }
+        if cur_w + tw > width && cur_w > 0 {
+            rows.push(std::mem::take(&mut cur));
+            cur_w = 0;
+        }
+        if tw > width {
+            let mut chunk = String::new();
+            let mut cw = 0;
+            for ch in tok.chars() {
+                let chw = ch.width().unwrap_or(0);
+                if cw + chw > width && cw > 0 {
+                    cur.push((c, std::mem::take(&mut chunk)));
+                    rows.push(std::mem::take(&mut cur));
+                    cur_w = 0;
+                    cw = 0;
+                }
+                chunk.push(ch);
+                cw += chw;
+            }
+            if !chunk.is_empty() {
+                cur.push((c, chunk));
+                cur_w += cw;
+            }
+        } else {
+            cur.push((c, tok));
+            cur_w += tw;
+        }
+    }
+    if !cur.is_empty() {
+        rows.push(cur);
+    }
+    if rows.is_empty() {
+        rows.push(Vec::new());
+    }
+    rows
+}
+
+/// Map a syntax role to a terminal-friendly ANSI foreground. Plain text uses
+/// the scheme's base text color: an explicit foreground keeps the line tint in
+/// Rex, which drops a truecolor background on a foreground-reset SGR.
+fn role_color(role: Role, text: Color) -> Color {
+    match role {
+        Role::Keyword => Color::Red,
+        Role::Str => Color::Green,
+        Role::Comment => Color::DarkGray,
+        Role::Number => Color::Yellow,
+        Role::Key => Color::Blue,
+        Role::Plain => text,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::application::ports::{MockGitPort, MockSyntaxPort};
+    use ratatui::backend::TestBackend;
+
+    /// A Tui over one untracked (all-added) file with a note on line 2.
+    fn tui_with_note(scheme: Scheme) -> Tui {
+        let mut git = MockGitPort::new();
+        git.expect_root().returning(|| Ok("/repo".into()));
+        git.expect_unstaged_diff().returning(|| Ok(String::new()));
+        git.expect_staged_diff().returning(|| Ok(String::new()));
+        git.expect_tracked_files().returning(|| Ok(vec![]));
+        git.expect_untracked()
+            .returning(|| Ok(vec!["a.txt".into()]));
+        git.expect_read_file()
+            .returning(|_| Ok(Some("alpha\nbeta\ngamma".into())));
+        let mut session = Session::open(Box::new(git)).unwrap();
+        session.annotate_line("a.txt", 2, Kind::Added, "note");
+        let mut syntax = MockSyntaxPort::new();
+        syntax.expect_highlight().returning(|_, _| vec![]);
+        let mut tui = Tui::new(session, IconSet::Unicode, Box::new(syntax), scheme);
+        tui.show_tree = false;
+        tui.pane = Pane::Diff;
+        tui.cursor = 0;
+        tui
+    }
+
+    #[test]
+    fn note_row_mirrors_code_row_tints() {
+        for scheme in [Scheme::Dark, Scheme::Light] {
+            let tui = tui_with_note(scheme);
+            let pal = palette(scheme);
+            let mut terminal = Terminal::new(TestBackend::new(40, 10)).unwrap();
+            terminal.draw(|f| tui.draw(f)).unwrap();
+            let buf = terminal.backend().buffer();
+            // Visual rows: line1 y=0, line2 y=1, its note y=2, line3 y=3.
+            let gw = tui.num_width + 2;
+            // Column 0 is the blue thread on the annotated line and its note rows.
+            assert_eq!(buf[(0, 2)].bg, pal.note);
+            assert_eq!(buf[(0, 1)].bg, pal.note);
+            // Number columns (1..gw-1) keep the gutter tint, like the code row.
+            for x in 1..(gw - 1) as u16 {
+                assert_eq!(
+                    buf[(x, 2)].bg,
+                    pal.added_gut,
+                    "note number column {x} must match the code gutter ({scheme:?})"
+                );
+            }
+            assert_eq!(buf[(1, 2)].bg, buf[(1, 1)].bg);
+            // Separator and note content keep the line tint, like the code row.
+            assert_eq!(buf[((gw - 1) as u16, 2)].bg, pal.added_bg);
+            assert_eq!(buf[((gw - 1) as u16, 2)].bg, buf[((gw - 1) as u16, 1)].bg);
+            assert_eq!(buf[(gw as u16, 2)].bg, pal.added_bg);
+            assert_eq!(buf[(gw as u16, 2)].bg, buf[(gw as u16, 1)].bg);
+            // Blank cells must carry an explicit fg: Rex drops a truecolor bg
+            // when the SGR resets the foreground (39;48;2;...).
+            assert_eq!(buf[(0, 2)].fg, pal.gray);
+            assert_ne!(buf[(0, 2)].fg, Color::Reset);
+            // Plain code text also carries an explicit fg (scheme base text).
+            assert_eq!(buf[(gw as u16, 1)].fg, pal.text);
+        }
+    }
+
+    #[test]
+    fn open_editor_note_row_stays_tinted() {
+        for scheme in [Scheme::Dark, Scheme::Light] {
+            let mut tui = tui_with_note(scheme);
+            // Cursor on the annotated line, inline editor open (as when typing).
+            tui.cursor = 1;
+            tui.open_line_editor();
+            tui.editor.as_mut().unwrap().text = "Нет".into();
+            let pal = palette(scheme);
+            let mut terminal = Terminal::new(TestBackend::new(40, 10)).unwrap();
+            terminal.draw(|f| tui.draw(f)).unwrap();
+            let buf = terminal.backend().buffer();
+            let gw = tui.num_width + 2;
+            assert_eq!(buf[(0, 2)].bg, pal.note);
+            for x in 1..(gw - 1) as u16 {
+                assert_eq!(
+                    buf[(x, 2)].bg,
+                    pal.added_gut,
+                    "editor note number column {x} must match the code gutter ({scheme:?})"
+                );
+            }
+            assert_eq!(buf[((gw - 1) as u16, 2)].bg, pal.added_bg);
+            assert_eq!(buf[(gw as u16, 2)].bg, pal.added_bg);
+        }
+    }
+}

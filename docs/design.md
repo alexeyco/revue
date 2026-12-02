@@ -1,0 +1,101 @@
+# Revue for Rex — Implementation Design
+
+How the plugin is built on Rex, and the verified mechanics that must not regress. The behavior contract (what the plugin does) lives in [spec.md](spec.md); this file records how it is achieved.
+
+Architecture: Lua glue (`lua/revue.lua`, loaded by one `dofile` line in `~/.config/rex/init.lua`) validates the agent and opens a tab; the tab runs a shell wrapper (`wrapper/revue-run.sh`) which, after the TUI exits, delivers the annotations back to the originating block via the `rex` CLI. The TUI is Rust (ratatui + crossterm, git2, syntect). No daemons.
+
+## Verified Rex mechanics
+
+Established by live testing on Rex 0.1.0-preview.25 (API rev 24). Do not regress them.
+
+- **Agent detection targets the origin block explicitly.** `rex.block.call(creator, method, args)` auto-fills `block_id` from the server's active block, which can differ from the app-focused block the hotkey applies to. Detection and cwd reads therefore use `rex.call("block.method", { session_id, block_id = ctx.block_id, method, args })` so they always read the origin block. Using the auto-filled block made detection fail with "No agent in this tab" whenever the server's active window was not the agent's.
+- **The app's displayed tab follows client actions, not server focus.** `new_window` with `focus = true` and `session.focus_block` change the server's active window but do not switch the tab the app shows. To show a tab, queue the client action `session.select { session_id, window_id }` via `rex.client.queue`.
+- **Remote Control is NOT required.** RC gates actions from the CLI only; `rex.client.queue` from a hotkey-triggered config action runs without it (customize/actions.md: "The app also only accepts actions from the CLI when Remote Control is turned on"). The plugin must not require RC.
+
+## Focus lifecycle
+
+- **Open:** the glue queues `session.select` on the new review window so the app shows and focuses it.
+- **Focus existing:** if a review for the same origin is already open, the glue queues `session.select` on its window instead of opening another. The origin→review registry lives in the glue's memory (a server restart forgets it).
+- **Close / return:** before the review tab closes (`exit.on_completion = true`), the wrapper calls `session.focus_block` on the origin block so the app lands back on the agent rather than a neighbor tab.
+
+## Delivery address
+
+The origin is baked into the tab's command environment at creation (`REVUE_ORIGIN_SESSION`, `REVUE_ORIGIN_BLOCK`); the delivery address is fixed for the tab's lifetime, so focus changes cannot collide. The wrapper finds `rex` on PATH (Rex injects it into every terminal it opens) and falls back to the app-bundled binary.
+
+## UX/UI refinements
+
+Decisions from the UX/UI walkthrough, to implement on top of the M1 skeleton.
+
+- **Nerd fonts, adaptive.** The TUI detects whether the terminal's font renders Nerd Font glyphs and uses the full icon set when it does, plain Unicode otherwise (never tofu). Detection uses the `has-nerd-font` crate (env `NERD_FONT`, terminals with bundled nerd fonts, terminal-config font matching) plus a cursor-position probe for terminals it does not recognize (Rex): write `U+E0B0`, query the cursor position (CPR), and treat a one-cell advance as support. Rex's CPR support is verified during implementation; any failure or unknown falls back to Unicode. A config key `icons = auto | nerd | unicode` overrides detection. Rex is short-circuited to Nerd (`TERM_PROGRAM=rex`): it bundles Symbols Nerd Font in its Ghostty-based renderer, so nerd glyphs always render there regardless of the user's font. Icons ship as two sets (nerd / unicode fallback): file-type devicons, folder, comment, reviewed, and mode glyphs.
+- **Borderless, transparent.** No pane borders, no divider, and no pane header rows — content starts at the top of each pane (the branch/folder and the diff file name are not shown above the panes). The explorer (tree) pane carries a subtle backing (`EXPLORER_BG`) that slightly separates it from the diff — a deliberate, explorer-only exception to "no backgrounds"; its adaptive tone arrives with the color-scheme work. The diff pane never writes a background (SGR 48 stays forbidden there). The active pane is indicated by the cursor: a full-row ("навылет") reverse highlight spanning the pane width in both panes, bright when the pane is focused, dim otherwise. The branch name is not shown anywhere.
+- **Hierarchical explorer.** The directory hierarchy is shown with plain indentation (no connector lines, no root row), directories before files, each alphabetical. Directories are always expanded and neither selectable nor collapsible; the cursor navigates only files, in visual top-to-bottom order. Directories render in one uniform color; file icons are colored by type (nvchad / nvim-web-devicons palette). The selection is a subtle backing (active slightly stronger than inactive) that preserves the row's icon/text colors rather than inverting them. Reviewed files show a check icon and are dimmed. `Space` marks reviewed; with the diff pane active it also advances to the next visible file from its top (even when the mark hid the current one).
+- **Statusline (neovim-style, bottom), split over the two panes.** Explorer part: the file-mode segment (`Unstaged` / `Staged` / `All`, own foreground color + icon) pinned left, a `Wrapped`/`Nowrap` indicator pinned right. Diff part: contextual key hints pinned left (editor input while editing), info blocks pinned right — file count, reviewed count, annotation count. Foreground colors only, no background plates (the explorer part inherits the explorer backing). Wrap toggles with `w`. Labels are capitalized, not all-caps.
+
+## Hexagonal architecture (Rust TUI)
+
+Dependency direction is always inward: adapters -> application -> domain; the domain depends on nothing external. `core/` is pure — no `ratatui`, `crossterm`, `git2`, `syntect`, `std::fs`, or process imports. Rendering and all I/O live in adapters. This mirrors the Herdr mod (pure `core/`, adapters the only host I/O, `ui/` only draws) and the task rule "pure logic in core/, rendering separately".
+
+```text
+src/
+  main.rs                 # composition root: build adapters, inject into the session, run the TUI
+  core/                   # PURE: domain + application. No framework / I/O imports.
+    domain/
+      annotation.rs       # Annotation, AnnotationStore (keyed replace/remove, ordering)
+      diff.rs             # DiffLine/DiffFile/Hunk; parse unified diff text; hunk ranges
+      message.rs          # format_annotations — the exact delivery contract
+      tree.rs             # hierarchical file-tree model
+      filter.rs           # FilterMode + untracked/annotated/reviewed filters
+    application/
+      ports.rs            # outbound port traits (GitPort, SyntaxPort)
+      session.rs          # review session: use cases over the domain via ports
+  adapters/
+    git.rs                # git2 implementation of GitPort (returns plain text/lists)
+    syntax.rs             # syntect implementation of SyntaxPort (scope -> ANSI role)
+    terminal/             # inbound adapter: crossterm events -> session; ratatui rendering
+```
+
+Boundaries:
+
+- **Domain** holds the business rules: annotation replace/remove semantics, message ordering and fence/header protection, diff parsing, hunk-range expansion, filter logic. Pure functions and values; tested with no mocks.
+- **Application (session)** orchestrates use cases (open snapshot, annotate, delete, switch filter, mark reviewed, reload, format delivery) against the domain through outbound ports. It never touches git2 or the terminal directly.
+- **Outbound ports** model capabilities, not technologies: `GitPort` returns the raw diff text, file lists, and file contents (the core parses the diff, keeping git2 out of the core); `SyntaxPort` returns highlighted spans for a line. Adapters (`git.rs`, `syntax.rs`) implement them.
+- **Inbound adapter (terminal)** maps crossterm key events to session use cases and draws the session state with ratatui. It holds no business rules.
+- **Delivery is the wrapper's job, not the TUI's.** The TUI renders to **stdout** (the terminal, standard crossterm) and writes the delivery message to the file named in **`REVUE_MSG_FILE`**, so the terminal stays free for the UI and the cursor probe can query it. Exit codes: `0` quit-and-send, `3` discard (ctrl+c), `1` error/crash. The wrapper creates a temp file, passes its path via `REVUE_MSG_FILE`, and only on exit `0` with a non-empty message does it paste the text to the origin (`rex api call block.event`) and press Enter (`rex send-key enter`). The TUI never calls rex.
+- **Composition root** (`main.rs`) is the single wiring location: it constructs the git2 and syntect adapters, injects them into the session, and runs the terminal loop. No hidden globals.
+
+Testing per boundary: domain and message-format tests are pure `cargo test` (ported from the Herdr test contract); the session is tested with fake ports; the git2 adapter is tested against a real temp repository; the loop is verified end-to-end by `scripts/verify-loop.sh` against a live Rex server.
+
+## File modes, filters, refresh (M2)
+
+The session owns the `GitPort` (boxed) so it can re-read the snapshot itself.
+
+- **Modes (`1`/`2`/`3`):** `Unstaged` (working tree vs index, plus untracked), `Staged` (index vs HEAD via `staged_diff`), `All` (every tracked file via `tracked_files`, content read lazily as context when a file is selected). Switching re-reads the snapshot; the statusline mode segment reflects it.
+- **Untracked (`u`):** toggles untracked files in `Unstaged` only, re-reading the snapshot; a no-op in other modes.
+- **Tree filters:** `f` shows only files with annotations, `F` hides reviewed files; they combine and do not re-read. The tree and navigation are rebuilt from `visible_files()`.
+- **Refresh (`R`):** re-reads the snapshot, keeping annotations and reviewed marks.
+- **Errors, simplified:** on a failed read the previous snapshot stays, the error shows in the statusline (red, "R retry"); no modal error panel. `All`-mode content loads lazily via `ensure_loaded` on selection.
+
+## Nested repositories
+
+A repository may contain other git repositories, including inside git-ignored directories (e.g. `/root/foo/bar` where `/foo` is ignored). A plain `git diff` at the root "swallows" those files; revue must show them too.
+
+- **Discovery:** at open, the git adapter walks the filesystem from the root looking for directories that contain a `.git`, descending into every subdirectory — including git-ignored ones and nested working trees — at any depth, but never into `.git` itself. No directories are skipped (thoroughness over speed on huge trees).
+- **Aggregation:** each discovered repository contributes its changes; paths are prefixed to be relative to the root (`foo/bar/file.txt`). Diffs have their `---`/`+++` path lines prefixed before parsing; tracked/untracked lists are prefixed likewise. `read_file` resolves the full path from the root, so it works across repositories.
+- Modes, filters, annotations and delivery all operate on these root-relative paths; the delivery header is `## foo/bar/file.txt:LINE`, which the agent resolves from the root.
+
+## Syntax highlighting
+
+- **Lexer:** a fast character-scanner ported from the Herdr revue `core/syntax.js` behind the `SyntaxPort` (keywords per language family, strings, comments, numbers, markdown headings/inline code; block-comment and template-string state carried across lines; unknown extensions use a generic lexer). Chosen over `syntect` for speed: ~0.9ms vs ~59ms for 780 markdown lines, ~17ms vs ~257ms for rust. The terminal stays **transparent**: plain/base text uses the terminal's own foreground (`Reset`), and syntax roles use terminal-friendly ANSI colors (keyword red, string green, number yellow, key blue, comment dim) so they follow the user's terminal palette. No backgrounds.
+- **Diff display (Codex-style, no signs):** a single right-aligned line number (new side for added/context, old for removed) whose tinted column width is `max(3, digits(longest displayed file's line count))`, computed at start / mode switch / refresh so it is stable across files, digits flush right with a one-column left pad inside the tint and the separator space outside the tinted column; the gutter has a distinct background even for context lines, and the digits are dimmed and tinted by line kind (added green / removed red / context gray); added/removed are marked by **color only** — a full-width line-background tint plus a distinct gutter tint in a cohesive GitHub-inspired palette (light pastels `#dce8dc`/`#f2e2df` with `#cddecd`/`#e8d2cf` gutters; dark soft tints `#163024`/`#301a18` with `#20482e`/`#4c2624` gutters), no `+`/`-` signs. Removed lines' syntax is dimmed. Context stays transparent. Syntax highlighting on top; the cursor line's backing is context-dependent (neutral on context, darker green on added, darker red on removed — same hues as the line tint). Word wrap is on by default (toggle `w`): colored spans wrap at word boundaries to the content width (over-long words hard-split); continuation rows keep the gutter tint and full-width line tint continuous, with an empty number. Scrolling and the cursor operate in **visual rows** (wrapped lines expand to several), so the cursor never drifts off-screen on long wrapped files.
+- **Notes (annotations):** an annotated line and every row of its note carry a continuous thread in the note's color in the reserved left gutter column (column 0), replacing the comment glyph; the thread spans the annotated line (all its wrapped rows) down through all note rows. The note row mirrors the code row's tints — the number columns keep the gutter tint, while the separator column (before the hook) and the note content keep the plain line tint (context lines borrow their neutral gutter tone throughout) — so the gutter column stays one color down the pane and line and note read as linked. The note text is yellow/amber (scheme-aware, readable on light and dark), italic, always word-wrapped, and hangs off the code text's left edge: a bold hook arrow (`↳`, same note color) leads from the annotated line into the note on the first row, the text is offset past it, and continuation rows align under the text. Pressing `a` (or `Enter` in the diff pane) opens the editor **in place** — the note row under the cursor line becomes the live input, wrapped identically, with the terminal's own cursor at the input position; `Enter` saves, `Esc` cancels. File-level notes (`A`) still use the statusline prompt.
+- **Explorer backing:** the tree pane keeps a subtle backing to separate it from the diff; this is the only background, and its tone is scheme-dependent (dark `#141414`-ish / light `#eeeeee`-ish).
+- **Scheme adaptation (M3):** the wrapper detects light/dark (`defaults read -g AppleInterfaceStyle`; absent = light) and passes `--scheme light|dark` to the TUI (default dark). Accents, the explorer backing, base (Plain) text and gutter digits come from a scheme-dependent palette; syntax roles use terminal ANSI colors and adapt on their own. Layer-2 OSC 10/11 probing is best-effort with silent fallback: Rex does not answer OSC queries, so the scheme palette is the effective adaptation source.
+- **Rex SGR quirk (backgrounds):** Rex drops a truecolor background when the same SGR also resets the foreground (`39;48;2;…`), so any blank/background-only span (note gutter and fill, diff separator/fill, tree selection pad, explorer/statusline backing) carries an explicit foreground instead of `Reset`. For the same reason Plain text and file names use the scheme's base text color (`pal.text`) rather than `Reset`, while syntax roles keep terminal ANSI colors. This keeps the line/note tints rendering in Rex as they do in other terminals.
+- **Rules:** files over 5000 lines and unknown file types render unhighlighted (`Plain`). Highlighting is cached by `(file, snapshot version)` — annotations, reviewed marks and navigation within a file do not re-highlight; only a snapshot reload (mode/untracked/refresh) or a new file does. The diff renders borrowed lines (no per-frame clone) and redraws only on key/resize events.
+
+## Packaging / install (M4)
+
+- **Relocatable:** the Lua glue resolves the wrapper relative to its own file (`debug.getinfo`), and the wrapper resolves the binary via `REVUE_BIN`, the install `bin/`, a local `target/`, or `PATH` — so the plugin runs from the repo or any install directory.
+- **`install.sh` (single source):** copies glue + wrapper to `~/.local/share/revue` (`REVUE_HOME`), builds the binary (`cargo build --release`) into `bin/`, and writes one idempotent `dofile(...)` line into `~/.config/rex/init.lua` (`REX_CONFIG`). Re-running refreshes.
+- **Docs:** a README install section (no separate INSTALL.md, no RECIPE.md, no brew tap).
+- **Releases:** `.github/workflows/release.yml` builds `aarch64`/`x86_64` macOS binaries on a maintainer-pushed `v*` tag and publishes `revue-<version>-<target>.tar.gz` + `.sha256` assets. The workflow never picks a version.
