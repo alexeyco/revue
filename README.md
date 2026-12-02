@@ -38,8 +38,9 @@ Press `cmd+shift+r` in a tab running a coding agent. A review tab opens on that 
 | `a` / `A`              | annotate line / file                 |
 | `d`                    | delete annotation at cursor          |
 | `@`                    | annotation list                      |
-| `1`/`2`/`3`            | unstaged / staged / all files        |
-| `u`                    | toggle untracked (unstaged)          |
+| `?`                    | key cheat sheet                      |
+| `1`/`2`                | changed / all files                  |
+| `u`                    | toggle untracked (changed)           |
 | `f` / `F`              | only annotated / hide reviewed       |
 | `Space`                | mark reviewed; diff pane: next file  |
 | `R`                    | refresh snapshot                     |

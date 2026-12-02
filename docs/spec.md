@@ -65,11 +65,11 @@ WHEN the first read fails at open (git unreadable, diff over the 8 MiB cap), THE
 
 ### Filter modes
 
-The TUI SHALL switch `unstaged` (working tree vs index), `staged` (index vs HEAD), and `all` (every tracked file) with `1`/`2`/`3` without reopening. A mode switch re-reads the snapshot only when the value actually changed.
+The TUI SHALL switch `changed` (working tree vs HEAD — staged and unstaged together — plus untracked) and `all` (every tracked file) with `1`/`2` without reopening. A mode switch re-reads the snapshot only when the value actually changed. (Delta: Herdr's separate `unstaged`/`staged` modes collapse into one `changed` mode — a reviewer wants all changes, not the git staging split.)
 
 WHEN `all` is selected on a clean branch, THEN the tree shows every tracked file and any file or line can be annotated; file contents are read lazily on select and rendered as context.
 
-WHEN the mode is `unstaged`, THEN untracked files are in the tree by default and `u` hides/shows them (re-reading the snapshot); in `staged` and `all`, `u` does nothing.
+WHEN the mode is `changed`, THEN untracked files are in the tree by default and `u` hides/shows them (re-reading the snapshot); in `all`, `u` does nothing.
 
 WHEN `f` is pressed, THEN the tree toggles between all files of the mode and only files with annotations (no re-read).
 
@@ -77,7 +77,7 @@ WHEN `f` is pressed, THEN the tree toggles between all files of the mode and onl
 
 The TUI SHALL show a hierarchical directory tree with collapsible folders, not a flat sidebar. Directories sort first, then files, each alphabetically. A folder leads with its chevron slot; a file leads with its icon in that same column.
 
-WHEN the mode is `unstaged` or `staged`, THEN the tree shows only changed files grouped by directory, with the paths to changed files expanded on open.
+WHEN the mode is `changed`, THEN the tree shows only changed files grouped by directory, with the paths to changed files expanded on open.
 
 WHEN `Enter` is pressed on a folder, THEN it collapses/expands; `t` hides/shows the whole tree.
 
@@ -105,7 +105,7 @@ View toggles: `v` collapsed mode (new file with changed lines tinted), `C` compa
 
 Special rows: an unreadable file stays in the tree with a placeholder row (`Could not read this file — it may be larger than the 1 MiB read limit`); binary files show `Binary file — its changes are not shown as text`; mode-only changes show `File mode changed — no textual diff`.
 
-Empty states: the diff says `No changes in this mode` with hints `2 staged · 3 all files · R reload`; the tree says `No files` with hints `1 unstaged · 2 staged · 3 all · F unreviewed`.
+Empty states: the diff says `No changes in this mode`; the tree says `No files`.
 
 ### Line annotation
 
@@ -139,7 +139,7 @@ WHEN `@` is pressed and annotations exist, THEN a popup lists every annotation; 
 
 `R` re-reads the snapshot, keeping annotations and reviewed marks; the previous snapshot stays on screen with a quiet "refreshing…" indicator; only the first open shows full Loading. Refresh with annotations happens at once, no confirmation.
 
-WHEN a reload fails (git unreadable, diff over the cap), THEN the previous data stays, the error panel offers Retry (`Enter`), and closing the review still delivers annotations from the kept data; the panel owns the keyboard but still answers `1`/`2`/`3` and `u`.
+WHEN a reload fails (git unreadable, diff over the cap), THEN the previous data stays, the error panel offers Retry (`Enter`), and closing the review still delivers annotations from the kept data; the panel owns the keyboard but still answers `1`/`2` and `u`.
 
 WHEN an annotated file left the snapshot, THEN a warning names the files; annotations are kept but can no longer quote lines (an empty context slice delivers header + text only).
 
@@ -151,7 +151,7 @@ WHEN a file is unreadable (missing or over the 1 MiB read limit), THEN it stays 
 
 ### Key hints
 
-The footer shows text hints (delta: no clickable keycaps). While editing: Enter/Esc. Otherwise: `R`, the pane key (`Tab`/`ctrl-p`), `a`, and what `Space` does in the active pane. The right hint carries the refreshing state, file/reviewed counts, and what a close will send. The footer never teaches an unbound key.
+The footer shows a single key hint `? help` (delta: no clickable keycaps, no full hint row); while editing it shows Enter/Esc, and on error the red "R retry". `?` opens a cheat-sheet popup with every key (Esc closes). The right side carries the file/reviewed/annotation counts. Toggle states (`F`/`f`/`w`) show as Nerd icons, gray when off and colored + bold when on. The footer never teaches an unbound key.
 
 ### Leaving the review
 
@@ -231,6 +231,7 @@ The wrapper SHALL provide the TUI binary itself; the user installs no package ma
 | `a`             | annotate line (editor under cursor)                                                         |
 | `A`             | annotate file (editor at top)                                                               |
 | `@`             | annotation list popup                                                                       |
+| `?`             | cheat-sheet popup (Esc closes)                                                              |
 | `}`/`{`         | next/previous annotation across files                                                       |
 | `d`             | delete annotation at cursor                                                                 |
 | `v`             | collapsed view                                                                              |
@@ -243,7 +244,7 @@ The wrapper SHALL provide the TUI binary itself; the user installs no package ma
 | `f`             | annotated-only filter                                                                       |
 | `u`             | untracked toggle (unstaged only)                                                            |
 | `F`             | hide reviewed                                                                               |
-| `1`/`2`/`3`     | unstaged/staged/all                                                                         |
+| `1`/`2`         | changed/all                                                                                 |
 | `i`             | info popup                                                                                  |
 | `R`             | reload snapshot                                                                             |
 | `q`             | quit and send                                                                               |
@@ -255,6 +256,6 @@ Explicitly unbound: vim motions, `O`, side-by-side and every other out-of-scope 
 
 ## Out of scope
 
-Ref comparison (`base..against`), combined staged+unstaged mode, side-by-side diff (unified with full context is the only view), stdin input, file compare, annotations round-trip, `--description`, hg and jj repositories, themes, editor integration, search, blame, word-diff, flush-without-quit, review history.
+Ref comparison (`base..against`), side-by-side diff (unified with full context is the only view), stdin input, file compare, annotations round-trip, `--description`, hg and jj repositories, themes, editor integration, search, blame, word-diff, flush-without-quit, review history.
 
 Rex-port exclusions (delta): mouse support of any kind, draft persistence, source memory, agent picker, remote machines, icon packs and nerd-font glyphs, brew tap, Windows/Linux.

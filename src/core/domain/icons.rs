@@ -43,6 +43,30 @@ impl IconSet {
             IconSet::Unicode => "\u{00B1}", // ±
         }
     }
+
+    /// Word-wrap toggle indicator.
+    pub fn wrap(self) -> &'static str {
+        match self {
+            IconSet::Nerd => "\u{F05B6}",   // 󰖶
+            IconSet::Unicode => "\u{21A9}", // ↩
+        }
+    }
+
+    /// Annotated-only filter indicator.
+    pub fn annotated(self) -> &'static str {
+        match self {
+            IconSet::Nerd => "\u{F0B0}",    // 
+            IconSet::Unicode => "\u{25CF}", // ●
+        }
+    }
+
+    /// Hide-reviewed toggle indicator.
+    pub fn hide_reviewed(self) -> &'static str {
+        match self {
+            IconSet::Nerd => "\u{F070}",    // 
+            IconSet::Unicode => "\u{2713}", // ✓
+        }
+    }
 }
 
 fn nerd_file(path: &str) -> &'static str {

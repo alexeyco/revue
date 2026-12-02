@@ -42,10 +42,10 @@ impl GitAdapter {
         })
     }
 
-    fn aggregate_diff(&self, staged: bool) -> Result<String, String> {
-        let mut out = repo_diff(&self.root, staged)?;
+    fn aggregate_diff(&self) -> Result<String, String> {
+        let mut out = repo_diff(&self.root)?;
         for (repo, prefix) in &self.nested {
-            out.push_str(&prefix_diff(&repo_diff(repo, staged)?, prefix));
+            out.push_str(&prefix_diff(&repo_diff(repo)?, prefix));
         }
         Ok(out)
     }
@@ -87,16 +87,13 @@ fn find_nested(root: &Path) -> Vec<(PathBuf, String)> {
     result
 }
 
-fn repo_diff(repo: &Repository, staged: bool) -> Result<String, String> {
+fn repo_diff(repo: &Repository) -> Result<String, String> {
     let mut opts = DiffOptions::new();
     opts.context_lines(u32::MAX);
-    let diff = if staged {
-        let head = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
-        repo.diff_tree_to_index(head.as_ref(), None, Some(&mut opts))
-    } else {
-        repo.diff_index_to_workdir(None, Some(&mut opts))
-    }
-    .map_err(|e| format!("git diff failed: {}", e))?;
+    let head = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
+    let diff = repo
+        .diff_tree_to_workdir(head.as_ref(), Some(&mut opts))
+        .map_err(|e| format!("git diff failed: {}", e))?;
     print_diff(&diff)
 }
 
@@ -187,12 +184,8 @@ impl GitPort for GitAdapter {
             .to_string())
     }
 
-    fn unstaged_diff(&self) -> Result<String, String> {
-        self.aggregate_diff(false)
-    }
-
-    fn staged_diff(&self) -> Result<String, String> {
-        self.aggregate_diff(true)
+    fn changed_diff(&self) -> Result<String, String> {
+        self.aggregate_diff()
     }
 
     fn tracked_files(&self) -> Result<Vec<String>, String> {
@@ -267,11 +260,11 @@ mod tests {
     }
 
     #[test]
-    fn unstaged_diff_full_context_parses() {
+    fn changed_diff_full_context_parses() {
         let dir = temp_repo();
         std::fs::write(dir.path().join("a.rs"), "fn main() {\n    new();\n}\n").unwrap();
         let adapter = GitAdapter::discover(dir.path().to_str().unwrap()).unwrap();
-        let text = adapter.unstaged_diff().unwrap();
+        let text = adapter.changed_diff().unwrap();
         let files = diff::parse_diff(&text);
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].path, "a.rs");
@@ -282,6 +275,20 @@ mod tests {
         assert_eq!(
             files[0].old_content(),
             vec!["fn main() {", "    old();", "}"]
+        );
+    }
+
+    #[test]
+    fn changed_diff_includes_staged() {
+        let dir = temp_repo();
+        std::fs::write(dir.path().join("a.rs"), "fn main() {\n    staged();\n}\n").unwrap();
+        git(dir.path(), &["add", "a.rs"]);
+        let adapter = GitAdapter::discover(dir.path().to_str().unwrap()).unwrap();
+        let files = diff::parse_diff(&adapter.changed_diff().unwrap());
+        assert_eq!(files.len(), 1);
+        assert_eq!(
+            files[0].new_content(),
+            vec!["fn main() {", "    staged();", "}"]
         );
     }
 
@@ -323,7 +330,7 @@ mod tests {
         std::fs::write(bar.join("file.txt"), "new\n").unwrap();
 
         let adapter = GitAdapter::discover(root.to_str().unwrap()).unwrap();
-        let files = diff::parse_diff(&adapter.unstaged_diff().unwrap());
+        let files = diff::parse_diff(&adapter.changed_diff().unwrap());
         let mut paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
         paths.sort();
         assert_eq!(paths, vec!["another.txt", "foo/bar/file.txt"]);

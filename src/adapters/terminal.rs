@@ -44,6 +44,7 @@ pub struct Palette {
     pub gray: Color,
     pub text: Color,
     pub explorer_bg: Color,
+    pub status_bg: Color,
     pub sel_active: Color,
     pub sel_inactive: Color,
     pub sel_added: Color,
@@ -53,7 +54,6 @@ pub struct Palette {
     pub removed_bg: Color,
     pub added_gut: Color,
     pub removed_gut: Color,
-    pub context_gut: Color,
     pub num_added: Color,
     pub num_removed: Color,
     pub num_context: Color,
@@ -70,7 +70,8 @@ pub fn palette(scheme: Scheme) -> Palette {
             cyan: Color::Rgb(57, 197, 207),
             gray: Color::Rgb(110, 118, 129),
             text: Color::Rgb(230, 237, 243),
-            explorer_bg: Color::Rgb(22, 27, 34),
+            explorer_bg: Color::Rgb(16, 21, 28),
+            status_bg: Color::Rgb(45, 51, 59),
             sel_active: Color::Rgb(33, 38, 45),
             sel_inactive: Color::Rgb(26, 31, 38),
             sel_added: Color::Rgb(40, 92, 58),
@@ -80,10 +81,9 @@ pub fn palette(scheme: Scheme) -> Palette {
             removed_bg: Color::Rgb(48, 26, 24),
             added_gut: Color::Rgb(32, 72, 46),
             removed_gut: Color::Rgb(76, 38, 36),
-            context_gut: Color::Rgb(22, 27, 34),
-            num_added: Color::Rgb(63, 185, 80),
-            num_removed: Color::Rgb(248, 81, 73),
-            num_context: Color::Rgb(110, 118, 129),
+            num_added: Color::Rgb(74, 124, 89),
+            num_removed: Color::Rgb(134, 89, 85),
+            num_context: Color::Rgb(88, 94, 102),
             note: Color::Rgb(227, 179, 65),
         },
         // GitHub-light pastels (as in the reference screenshot).
@@ -94,7 +94,8 @@ pub fn palette(scheme: Scheme) -> Palette {
             cyan: Color::Rgb(27, 124, 131),
             gray: Color::Rgb(110, 119, 129),
             text: Color::Rgb(31, 35, 40),
-            explorer_bg: Color::Rgb(246, 248, 250),
+            explorer_bg: Color::Rgb(250, 251, 252),
+            status_bg: Color::Rgb(208, 215, 222),
             sel_active: Color::Rgb(221, 225, 230),
             sel_inactive: Color::Rgb(234, 238, 242),
             sel_added: Color::Rgb(186, 208, 186),
@@ -104,10 +105,9 @@ pub fn palette(scheme: Scheme) -> Palette {
             removed_bg: Color::Rgb(242, 226, 223),
             added_gut: Color::Rgb(205, 222, 205),
             removed_gut: Color::Rgb(232, 210, 207),
-            context_gut: Color::Rgb(234, 238, 242),
-            num_added: Color::Rgb(26, 127, 55),
-            num_removed: Color::Rgb(207, 34, 46),
-            num_context: Color::Rgb(110, 119, 129),
+            num_added: Color::Rgb(108, 148, 118),
+            num_removed: Color::Rgb(172, 120, 114),
+            num_context: Color::Rgb(148, 153, 159),
             note: Color::Rgb(164, 126, 0),
         },
     }
@@ -190,6 +190,7 @@ pub struct Tui {
     editor: Option<Editor>,
     list_open: bool,
     list_idx: usize,
+    help_open: bool,
 }
 
 impl Tui {
@@ -218,6 +219,7 @@ impl Tui {
             editor: None,
             list_open: false,
             list_idx: 0,
+            help_open: false,
         };
         tui.rebuild_tree();
         tui
@@ -331,7 +333,11 @@ impl Tui {
     /// Returns Some(exit) when the review should end.
     fn on_key(&mut self, key: KeyEvent) -> Option<Exit> {
         // Global quit keys.
-        if key.code == KeyCode::Char('q') && self.editor.is_none() && !self.list_open {
+        if key.code == KeyCode::Char('q')
+            && self.editor.is_none()
+            && !self.list_open
+            && !self.help_open
+        {
             return Some(Exit {
                 send: true,
                 message: self.session.delivery(),
@@ -380,7 +386,16 @@ impl Tui {
             return None;
         }
 
+        // Help cheat sheet popup.
+        if self.help_open {
+            if matches!(key.code, KeyCode::Esc | KeyCode::Char('?')) {
+                self.help_open = false;
+            }
+            return None;
+        }
+
         match key.code {
+            KeyCode::Char('?') => self.help_open = true,
             KeyCode::Char('@') => {
                 if !self.session.annotations.is_empty() {
                     self.list_open = true;
@@ -392,14 +407,10 @@ impl Tui {
             KeyCode::Char('t') => self.show_tree = !self.show_tree,
             KeyCode::Char('w') => self.wrap = !self.wrap,
             KeyCode::Char('1') => {
-                self.session.set_mode(FilterMode::Unstaged);
+                self.session.set_mode(FilterMode::Changed);
                 self.rebuild_tree();
             }
             KeyCode::Char('2') => {
-                self.session.set_mode(FilterMode::Staged);
-                self.rebuild_tree();
-            }
-            KeyCode::Char('3') => {
                 self.session.set_mode(FilterMode::All);
                 self.rebuild_tree();
             }
@@ -576,6 +587,9 @@ impl Tui {
         if self.list_open {
             self.draw_list(f, area);
         }
+        if self.help_open {
+            self.draw_help(f, area);
+        }
     }
 
     fn draw_tree(&self, f: &mut ratatui::Frame, area: Rect) {
@@ -709,7 +723,7 @@ impl Tui {
             let (line_bg, gut_bg) = match dl.kind {
                 LineKind::Added => (Some(self.pal.added_bg), Some(self.pal.added_gut)),
                 LineKind::Removed => (Some(self.pal.removed_bg), Some(self.pal.removed_gut)),
-                LineKind::Context => (None, Some(self.pal.context_gut)),
+                LineKind::Context => (None, None),
             };
             let num = match dl.kind {
                 LineKind::Removed => dl.old_line.or(dl.new_line),
@@ -779,10 +793,10 @@ impl Tui {
         {
             let m = &meta[*li];
             if *note {
-                // The note row mirrors the code row: the number columns keep the
-                // gutter tint, the content keeps the line tint (context lines
-                // borrow their neutral gutter tone for both).
-                let tint = m.line_bg.or(m.gut_bg);
+                // The note row mirrors the code row: number columns keep the
+                // gutter tint, the content keeps the line tint — transparent for
+                // context lines, just like the untouched code line itself.
+                let tint = m.line_bg;
                 // Rex drops a truecolor background when the SGR resets the
                 // foreground (39;48;2;...), so blank spans carry an explicit fg.
                 let shade = |s: Style, b: Option<Color>| match b {
@@ -799,8 +813,8 @@ impl Tui {
                 let gbg = |s: Style| shade(s, m.gut_bg);
                 let mut spans = Vec::new();
                 let mut w = gw;
-                // Column 0 is the blue thread; number columns keep the gutter
-                // tint, the separator (before the hook) uses the plain line tint.
+                // Column 0 is the note-color thread; number columns keep the
+                // gutter tint, the separator (before the hook) the line tint.
                 spans.push(Span::styled(
                     " ",
                     shade(Style::default(), Some(self.pal.note)),
@@ -919,15 +933,35 @@ impl Tui {
 
     fn draw_statusline(&self, f: &mut ratatui::Frame, area: Rect) {
         let mode_color = match self.session.mode {
-            FilterMode::Unstaged => self.pal.cyan,
-            FilterMode::Staged => self.pal.green,
+            FilterMode::Changed => self.pal.cyan,
             FilterMode::All => self.pal.yellow,
         };
         let mode = Span::styled(
-            format!("{} {} ", self.icons.mode(), self.session.mode.label()),
+            format!("{} {}  ", self.icons.mode(), self.session.mode.label()),
             Style::default().fg(mode_color).add_modifier(Modifier::BOLD),
         );
-        let wrapped = if self.wrap { "Wrapped" } else { "Nowrap" };
+        // Toggle indicators: gray when off, their own color + bold when on.
+        let mut indicators: Vec<Span> = Vec::new();
+        for (icon, on, color) in [
+            (
+                self.icons.hide_reviewed(),
+                self.session.hide_reviewed,
+                self.pal.green,
+            ),
+            (
+                self.icons.annotated(),
+                self.session.annotated_only,
+                self.pal.note,
+            ),
+            (self.icons.wrap(), self.wrap, self.pal.cyan),
+        ] {
+            let style = if on {
+                Style::default().fg(color).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(self.pal.gray)
+            };
+            indicators.push(Span::styled(format!("{icon} "), style));
+        }
         let counts = format!(
             "{} {}  {} {}  {} {}",
             self.icons.file(""),
@@ -937,41 +971,56 @@ impl Tui {
             self.icons.comment(),
             self.session.annotations.len(),
         );
-        let (hints, hints_color) = if let Some(err) = &self.session.error {
-            (format!(" {} — R retry", err), self.pal.red)
+        // Error / editor state lives in the diff segment; `? help` stays right
+        // of the explorer segment.
+        let state: Option<Span> = if let Some(err) = &self.session.error {
+            Some(Span::styled(
+                format!(" {} — R retry", err),
+                Style::default().fg(self.pal.red),
+            ))
         } else if let Some(ed) = &self.editor {
-            if ed.line == 0 {
-                (format!(" > {}_", ed.text), self.pal.yellow)
+            let text = if ed.line == 0 {
+                format!(" > {}_", ed.text)
             } else {
-                (" Enter save · Esc cancel".to_string(), self.pal.yellow)
-            }
+                " Enter save · Esc cancel".to_string()
+            };
+            Some(Span::styled(text, Style::default().fg(self.pal.yellow)))
         } else {
-            (
-                " a comment · @ list · 1/2/3 mode · u f/F · R refresh · q send".to_string(),
-                self.pal.gray,
-            )
+            None
         };
-        let hints_span = Span::styled(hints, Style::default().fg(hints_color));
-
         if self.show_tree {
             let cols = Layout::default()
                 .direction(Direction::Horizontal)
                 .constraints([Constraint::Length(self.tree_width), Constraint::Min(0)])
                 .split(area);
-            // Explorer part: mode left, wrapped right.
+            // Explorer segment: mode left, `? help` right.
             self.status_segment(
                 f,
                 cols[0],
                 Line::from(mode),
-                wrapped,
-                Some(self.pal.explorer_bg),
+                "? help",
+                Some(self.pal.status_bg),
             );
-            // Diff part: hints left, counts right.
-            self.status_segment(f, cols[1], Line::from(hints_span), &counts, None);
+            // Diff segment: indicators (and editor/error state) left, counts right.
+            let mut diff_left = indicators;
+            if let Some(s) = state {
+                diff_left.push(s);
+            }
+            self.status_segment(
+                f,
+                cols[1],
+                Line::from(diff_left),
+                &counts,
+                Some(self.pal.status_bg),
+            );
         } else {
-            let left = Line::from(vec![mode, hints_span]);
-            let right = format!("{}  {}", wrapped, counts);
-            self.status_segment(f, area, left, &right, None);
+            let mut left = vec![mode];
+            left.extend(indicators);
+            left.push(
+                state
+                    .unwrap_or_else(|| Span::styled(" ? help", Style::default().fg(self.pal.gray))),
+            );
+            self.status_segment(f, area, Line::from(left), &counts, Some(self.pal.status_bg));
         }
     }
 
@@ -1034,6 +1083,56 @@ impl Tui {
         let block = Block::default()
             .borders(Borders::ALL)
             .title("Annotations (Esc close)");
+        f.render_widget(Paragraph::new(lines).block(block), popup);
+    }
+
+    fn draw_help(&self, f: &mut ratatui::Frame, area: Rect) {
+        let rows = [
+            ("Tab / C-p", "switch pane"),
+            ("Up / Down", "move cursor"),
+            ("Enter", "open file / comment line"),
+            ("Space", "mark reviewed, next file"),
+            ("1 / 2", "changed / all"),
+            ("u", "toggle untracked"),
+            ("f", "annotated only"),
+            ("F", "hide reviewed"),
+            ("w", "word wrap"),
+            ("t", "toggle explorer"),
+            ("< / >", "explorer width"),
+            ("R", "refresh"),
+            ("a / A", "comment line / file"),
+            ("d", "delete comment"),
+            ("@", "comment list"),
+            ("?", "this help"),
+            ("q", "quit & send"),
+            ("C-c", "discard"),
+        ];
+        let w = 50.min(area.width.saturating_sub(4));
+        let h = (rows.len() as u16 + 2).min(area.height.saturating_sub(4));
+        let popup = Rect {
+            x: area.x + (area.width.saturating_sub(w)) / 2,
+            y: area.y + (area.height.saturating_sub(h)) / 2,
+            width: w,
+            height: h,
+        };
+        f.render_widget(Clear, popup);
+        let lines: Vec<Line> = rows
+            .iter()
+            .map(|(k, d)| {
+                Line::from(vec![
+                    Span::styled(
+                        format!(" {k:<10}"),
+                        Style::default()
+                            .fg(self.pal.cyan)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(*d, Style::default().fg(self.pal.text)),
+                ])
+            })
+            .collect();
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title("Keys (Esc close)");
         f.render_widget(Paragraph::new(lines).block(block), popup);
     }
 }
@@ -1145,8 +1244,7 @@ mod tests {
     fn tui_with_note(scheme: Scheme) -> Tui {
         let mut git = MockGitPort::new();
         git.expect_root().returning(|| Ok("/repo".into()));
-        git.expect_unstaged_diff().returning(|| Ok(String::new()));
-        git.expect_staged_diff().returning(|| Ok(String::new()));
+        git.expect_changed_diff().returning(|| Ok(String::new()));
         git.expect_tracked_files().returning(|| Ok(vec![]));
         git.expect_untracked()
             .returning(|| Ok(vec!["a.txt".into()]));
@@ -1223,5 +1321,67 @@ mod tests {
             assert_eq!(buf[((gw - 1) as u16, 2)].bg, pal.added_bg);
             assert_eq!(buf[(gw as u16, 2)].bg, pal.added_bg);
         }
+    }
+
+    #[test]
+    fn context_note_content_is_transparent() {
+        for scheme in [Scheme::Dark, Scheme::Light] {
+            let mut git = MockGitPort::new();
+            git.expect_root().returning(|| Ok("/repo".into()));
+            git.expect_changed_diff().returning(|| {
+                Ok("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,2 @@\n fn main() {\n-    old();\n+    new();\n".into())
+            });
+            git.expect_tracked_files()
+                .returning(|| Ok(vec!["a.rs".into()]));
+            git.expect_untracked().returning(|| Ok(vec![]));
+            git.expect_read_file().returning(|_| Ok(None));
+            let mut session = Session::open(Box::new(git)).unwrap();
+            // Line 1 is the untouched context line ` fn main() {`.
+            session.annotate_line("a.rs", 1, Kind::Context, "note");
+            let mut syntax = MockSyntaxPort::new();
+            syntax.expect_highlight().returning(|_, _| vec![]);
+            let mut tui = Tui::new(session, IconSet::Unicode, Box::new(syntax), scheme);
+            tui.show_tree = false;
+            tui.pane = Pane::Diff;
+            tui.cursor = 1;
+            let pal = palette(scheme);
+            let mut terminal = Terminal::new(TestBackend::new(40, 10)).unwrap();
+            terminal.draw(|f| tui.draw(f)).unwrap();
+            let buf = terminal.backend().buffer();
+            let gw = tui.num_width + 2;
+            // Context code line y=0, its note y=1: content stays transparent.
+            assert_eq!(buf[(gw as u16, 1)].bg, Color::Reset);
+            assert_eq!(buf[(gw as u16, 1)].bg, buf[(gw as u16, 0)].bg);
+            // Number columns of a context note are transparent too; thread stays note color.
+            assert_eq!(buf[(1, 1)].bg, Color::Reset);
+            assert_eq!(buf[(0, 1)].bg, pal.note);
+        }
+    }
+
+    #[test]
+    fn statusline_mode_help_explorer_indicators_diff() {
+        let mut tui = tui_with_note(Scheme::Light);
+        tui.show_tree = true;
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| tui.draw(f)).unwrap();
+        let buf = terminal.backend().buffer();
+        // Cell positions (symbols may be multi-char, so scan cells, not a string).
+        let help_x = (0..80)
+            .find(|&x| buf[(x, 23)].symbol() == "?")
+            .expect("help hint");
+        assert!(
+            help_x < 30,
+            "help at cell {help_x}, expected inside explorer"
+        );
+        let mode_x = (0..80)
+            .find(|&x| buf[(x, 23)].symbol() == "C")
+            .expect("mode label");
+        assert!(mode_x < 10);
+        // Indicators sit under the diff segment (>= tree width), right of help.
+        let wrap_x = (0..80)
+            .find(|&x| buf[(x, 23)].symbol() == "↩")
+            .expect("wrap indicator");
+        assert!(wrap_x >= 30, "wrap at cell {wrap_x}, expected under diff");
+        assert!(wrap_x > help_x);
     }
 }

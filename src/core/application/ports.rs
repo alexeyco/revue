@@ -8,10 +8,8 @@ use crate::core::domain::syntax::Role;
 pub trait GitPort {
     /// Repository root (absolute path).
     fn root(&self) -> Result<String, String>;
-    /// Full-context unified diff of the working tree vs the index.
-    fn unstaged_diff(&self) -> Result<String, String>;
-    /// Full-context unified diff of the index vs HEAD (staged changes).
-    fn staged_diff(&self) -> Result<String, String>;
+    /// Full-context unified diff of the working tree vs HEAD (staged + unstaged).
+    fn changed_diff(&self) -> Result<String, String>;
     /// All tracked file paths (relative to the root), sorted.
     fn tracked_files(&self) -> Result<Vec<String>, String>;
     /// Untracked, non-ignored file paths (relative to the root).

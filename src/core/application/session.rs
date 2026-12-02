@@ -33,7 +33,7 @@ impl Session {
             files: Vec::new(),
             annotations: AnnotationStore::new(),
             reviewed: HashSet::new(),
-            mode: FilterMode::Unstaged,
+            mode: FilterMode::Changed,
             show_untracked: true,
             annotated_only: false,
             hide_reviewed: false,
@@ -60,8 +60,8 @@ impl Session {
 
     fn read_snapshot(&self) -> Result<Vec<DiffFile>, String> {
         let mut files = match self.mode {
-            FilterMode::Unstaged => {
-                let mut f = diff::parse_diff(&self.git.unstaged_diff()?);
+            FilterMode::Changed => {
+                let mut f = diff::parse_diff(&self.git.changed_diff()?);
                 if self.show_untracked {
                     for path in self.git.untracked()? {
                         match self.git.read_file(&path)? {
@@ -75,7 +75,6 @@ impl Session {
                 }
                 f
             }
-            FilterMode::Staged => diff::parse_diff(&self.git.staged_diff()?),
             FilterMode::All => self
                 .git
                 .tracked_files()?
@@ -90,7 +89,7 @@ impl Session {
         Ok(files)
     }
 
-    /// Switch the file mode (`1`/`2`/`3`), re-reading the snapshot.
+    /// Switch the file mode (`1`/`2`), re-reading the snapshot.
     pub fn set_mode(&mut self, mode: FilterMode) {
         if self.mode != mode {
             self.mode = mode;
@@ -98,9 +97,9 @@ impl Session {
         }
     }
 
-    /// Toggle untracked files (`u`), unstaged mode only.
+    /// Toggle untracked files (`u`), changed mode only.
     pub fn toggle_untracked(&mut self) {
-        if self.mode == FilterMode::Unstaged {
+        if self.mode == FilterMode::Changed {
             self.show_untracked = !self.show_untracked;
             self.load_snapshot();
         }
@@ -257,7 +256,7 @@ mod tests {
     fn mock_git() -> MockGitPort {
         let mut git = MockGitPort::new();
         git.expect_root().returning(|| Ok("/repo".into()));
-        git.expect_unstaged_diff().returning(|| {
+        git.expect_changed_diff().returning(|| {
             Ok("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,2 @@\n fn main() {\n-    old();\n+    new();\n".into())
         });
         git.expect_untracked().returning(|| Ok(vec![]));
@@ -276,7 +275,7 @@ mod tests {
     fn open_reads_untracked_through_the_port() {
         let mut git = MockGitPort::new();
         git.expect_root().returning(|| Ok("/repo".into()));
-        git.expect_unstaged_diff().returning(|| Ok(String::new()));
+        git.expect_changed_diff().returning(|| Ok(String::new()));
         git.expect_untracked()
             .returning(|| Ok(vec!["new.rs".into()]));
         git.expect_read_file()
@@ -345,35 +344,34 @@ mod tests {
     }
 
     #[test]
-    fn set_mode_switches_to_staged() {
+    fn set_mode_switches_to_all() {
         let mut git = mock_git();
-        git.expect_staged_diff().returning(|| {
-            Ok("diff --git a/s.rs b/s.rs\n--- a/s.rs\n+++ b/s.rs\n@@ -1 +1 @@\n-a\n+b\n".into())
-        });
+        git.expect_tracked_files()
+            .returning(|| Ok(vec!["t.rs".into()]));
         let mut s = Session::open(Box::new(git)).unwrap();
         assert_eq!(s.files[0].path, "a.rs");
-        s.set_mode(FilterMode::Staged);
-        assert_eq!(s.mode, FilterMode::Staged);
-        assert_eq!(s.files[0].path, "s.rs");
+        s.set_mode(FilterMode::All);
+        assert_eq!(s.mode, FilterMode::All);
+        assert_eq!(s.files[0].path, "t.rs");
     }
 
     #[test]
-    fn untracked_toggle_unstaged_only() {
+    fn untracked_toggle_changed_only() {
         let mut git = MockGitPort::new();
         git.expect_root().returning(|| Ok("/repo".into()));
-        git.expect_unstaged_diff().returning(|| Ok(String::new()));
+        git.expect_changed_diff().returning(|| Ok(String::new()));
         git.expect_untracked().returning(|| Ok(vec!["n.rs".into()]));
         git.expect_read_file().returning(|_| Ok(Some("x\n".into())));
-        git.expect_staged_diff().returning(|| Ok(String::new()));
+        git.expect_tracked_files().returning(|| Ok(vec![]));
         let mut s = Session::open(Box::new(git)).unwrap();
         assert_eq!(s.files.len(), 1);
         s.toggle_untracked();
         assert_eq!(s.files.len(), 0);
         s.toggle_untracked();
         assert_eq!(s.files.len(), 1);
-        s.set_mode(FilterMode::Staged);
+        s.set_mode(FilterMode::All);
         s.toggle_untracked();
-        assert_eq!(s.mode, FilterMode::Staged);
+        assert_eq!(s.mode, FilterMode::All);
     }
 
     #[test]
@@ -400,7 +398,7 @@ mod tests {
     fn all_mode_lazy_load() {
         let mut git = MockGitPort::new();
         git.expect_root().returning(|| Ok("/repo".into()));
-        git.expect_unstaged_diff().returning(|| Ok(String::new()));
+        git.expect_changed_diff().returning(|| Ok(String::new()));
         git.expect_untracked().returning(|| Ok(vec![]));
         git.expect_tracked_files()
             .returning(|| Ok(vec!["t.rs".into()]));
