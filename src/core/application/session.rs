@@ -26,7 +26,8 @@ pub struct Session {
 }
 
 impl Session {
-    /// Open the review: take the initial (unstaged) snapshot.
+    /// Open the review: take the initial snapshot (working tree vs HEAD,
+    /// staged and unstaged together, plus untracked).
     pub fn open(git: Box<dyn GitPort>) -> Result<Session, Error> {
         git.root()?; // validate a workdir exists (bare repos unsupported)
         let mut s = Session {

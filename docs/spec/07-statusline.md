@@ -15,6 +15,7 @@ The TUI SHALL draw the statusline with no background plate, separated from the p
 - **WHEN** the statusline is drawn
 - **THEN** a gray `─` rule spans the width above it
 - **AND** the explorer segment holds the mode label left and `? help` right; the diff segment holds the toggle indicators left and counts right
+- **AND** with the tree hidden, one segment carries the mode, indicators, state or `? help`, and counts
 
 ### Mode label
 
@@ -43,6 +44,7 @@ The TUI SHALL show file, reviewed, and annotation counts at the right of the dif
 
 - **WHEN** the statusline is drawn
 - **THEN** the counts show with their icons
+- **AND** the file count is the snapshot total; tree filters do not change it
 
 ### Help hint and cheat sheet
 
@@ -52,7 +54,7 @@ The TUI SHALL show only `? help` as the key hint and open a cheat sheet on `?`.
 
 - **WHEN** nothing else needs the hint slot
 - **THEN** the explorer segment shows `? help`
-- **AND** while editing it shows Enter/Esc, and on error the red `R retry`
+- **AND** while editing a line note it shows Enter save · Esc cancel, while editing a file note the text being typed, and on error the red `R retry`
 
 #### Cheat sheet
 

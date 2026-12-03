@@ -26,6 +26,11 @@ The TUI SHALL mark the current file reviewed with `Space` and advance to the nex
 - **WHEN** `F` (hide reviewed) is on and `Space` marks the current file
 - **THEN** the file leaves the tree and the next file is already at the same index
 
+#### Marking the last file
+
+- **WHEN** `Space` marks the last visible file and `F` is off
+- **THEN** the file stays selected, now dimmed with the check icon
+
 #### In memory only
 
 - **WHEN** the review closes

@@ -18,7 +18,12 @@ The TUI SHALL exit with a send intent on `q` and without sending on `ctrl+c`.
 #### Discard
 
 - **WHEN** `ctrl+c` is pressed
-- **THEN** the TUI exits `3` and nothing is delivered
+- **THEN** the TUI exits `3` and nothing is delivered, from the editor included
+
+#### Not from the editor or a popup
+
+- **WHEN** `q` is pressed while the editor or a popup is open
+- **THEN** the review does not exit: the editor takes `q` as note text, a popup ignores it
 
 #### Crash
 

@@ -36,6 +36,16 @@ The plugin SHALL open a review tab for the focused block when `cmd+shift+r` is p
 - **WHEN** `git rev-parse` fails to run in the cwd
 - **THEN** the action errors with `Git could not run: …` and nothing opens
 
+#### No focused block
+
+- **WHEN** the hotkey fires with no block focused
+- **THEN** the action errors with `revue: no focused block to review` and nothing opens
+
+#### Review tab cannot open
+
+- **WHEN** Rex refuses to create the review window
+- **THEN** the action errors with `revue: could not open the review tab: …` and nothing else happens
+
 ### Agent detection targets the origin block
 
 The plugin SHALL detect the agent and read the cwd from the focused block explicitly, not the server's active block.
@@ -76,9 +86,9 @@ The plugin SHALL focus an existing review for the same origin instead of opening
 
 ### Open failure is surfaced
 
-The plugin SHALL show a failed first read rather than strand the user on a loading state.
+The plugin SHALL fail fast when the first read fails rather than strand the user on a broken review.
 
 #### First read fails
 
-- **WHEN** the first read fails at open (git unreadable, diff over the 8 MiB cap)
-- **THEN** the TUI shows the error in the statusline with `R retry`
+- **WHEN** the first read fails at open (git unreadable, diff over the snapshot cap)
+- **THEN** the TUI exits `1` with one stderr line (`revue: …`), the wrapper delivers nothing, and the tab closes

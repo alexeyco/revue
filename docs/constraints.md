@@ -16,14 +16,14 @@ Exact values binding every requirement. The scenario specs in [spec/](spec/) ref
 
 ## Limits
 
-- Diff snapshot cap: 8 MiB; over it, the read fails with an error.
+- Diff snapshot cap: 8 MiB - 1 KiB (8 387 584 bytes); at or above it, the read fails with an error.
 - File read cap: 1 MiB; a missing or larger file reads as empty (it stays in the tree, its content unavailable).
 - Syntax highlighting is skipped for files over 5000 lines.
 - Explorer width: 30 columns default, 16–60 range, 2 columns per `<`/`>` press.
 
 ## Appearance
 
-- Scheme detection: `defaults read -g AppleInterfaceStyle` returns `Dark` → dark; any other value or a failed/absent read → light. Passed to the TUI as `--scheme light|dark`.
+- Scheme detection: `defaults read -g AppleInterfaceStyle` returns `Dark` → dark; any other value, or a failed read (the key is absent), → light. A missing `defaults` command keeps the dark default. Passed to the TUI as `--scheme light|dark`.
 - No configuration file; there are no user color overrides.
 - Nerd Font icons when the terminal renders them (Rex always does), plain Unicode otherwise.
 

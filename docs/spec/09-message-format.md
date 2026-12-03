@@ -16,6 +16,11 @@ The message SHALL order files alphabetically by Unicode code point, annotations 
 - **THEN** entries join with a blank line (`\n\n`), parts within an entry with `\n`
 - **AND** there is no preamble or postamble
 
+#### Two sides of one line
+
+- **WHEN** one line number carries notes on both sides (added and removed)
+- **THEN** the new-side entry (added) precedes the old-side one (removed)
+
 ### Line entry
 
 The message SHALL render a line entry as a header, a fenced quote of the annotated line(s), and the note text.

@@ -1,8 +1,8 @@
 //! Hierarchical file tree built from paths. Pure domain. Directories are always
 //! expanded and are not selectable — only files are navigable.
 
-/// One rendered tree row: the box-drawing prefix, whether it is a directory,
-/// the display name, and the full path (files carry their repo-relative path).
+/// One rendered tree row: the indent prefix, whether it is a directory, the
+/// display name, and the full path (files carry their repo-relative path).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TreeRow {
     pub prefix: String,

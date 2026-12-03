@@ -16,8 +16,8 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # The repo is scaffolding-only until the crate lands; Rust jobs stay skipped
-  # until Cargo.toml exists. Remove this gate once the Rust code is permanent.
+  # Rust jobs run only when Cargo.toml exists; the crate is permanent, so the
+  # gate always passes.
   rust:
     runs-on: ubuntu-latest
     outputs:

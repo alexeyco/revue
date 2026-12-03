@@ -4,14 +4,14 @@ Every bound key. Cursor movement is arrows-only; out-of-scope features stay unbo
 
 ## Navigation
 
-| Key              | Action                                                            |
-| ---------------- | ----------------------------------------------------------------- |
-| `↑` / `↓`        | move (tree: onto a file selects it; diff: line rows)              |
-| `[` / `]`        | previous / next hunk (diff pane)                                  |
-| `Tab` / `ctrl+p` | flip pane tree ↔ diff                                             |
-| `Enter`          | contextual: open file / annotate line / list jump / editor submit |
-| `<` / `>`        | explorer width ∓2 columns (16–60)                                 |
-| `t`              | hide / show tree                                                  |
+| Key              | Action                                                                                    |
+| ---------------- | ----------------------------------------------------------------------------------------- |
+| `↑` / `↓`        | move (tree: onto a file selects it; diff: line rows)                                      |
+| `[` / `]`        | previous / next hunk (diff pane)                                                          |
+| `Tab` / `ctrl+p` | flip pane tree ↔ diff                                                                     |
+| `Enter`          | contextual: tree focuses the diff / diff annotates the line / list jumps / editor submits |
+| `<` / `>`        | explorer width ∓2 columns (16–60)                                                         |
+| `t`              | hide / show tree                                                                          |
 
 ## Modes and filters
 
@@ -49,3 +49,5 @@ In the editor: `Enter` saves, `Esc` cancels, `Backspace` deletes a character.
 | `q`      | quit and send                                 |
 | `ctrl+c` | quit without sending                          |
 | `Esc`    | close popup / cancel edit; inert at top level |
+
+`q` acts only at the top level: with the editor open it is note text, with a popup open it is inert. `ctrl+c` discards from anywhere, the editor included.

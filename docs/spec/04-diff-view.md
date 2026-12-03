@@ -13,8 +13,9 @@ The TUI SHALL show one right-aligned line number per row: the new side for added
 #### Gutter width
 
 - **WHEN** the diff is drawn
-- **THEN** the number column width is `max(3, digits of the longest displayed file's line count)`, stable across files
-- **AND** the column runs the full pane height without reaching the statusline
+- **THEN** the number column width is `max(3, digits of the largest line number shown in any visible file)`
+- **AND** it never changes on file navigation; only a change to the visible file set (mode, untracked, tree filters, refresh) recomputes it
+- **AND** the column renders on every row of the pane, never reaching the statusline
 
 #### Visual pad column
 
@@ -55,7 +56,7 @@ The TUI SHALL highlight syntax with a fast line lexer, using terminal ANSI role 
 #### Unknown file types
 
 - **WHEN** a file's extension is not recognized
-- **THEN** it renders through the generic lexer: plain text with literal highlighting (true/false/null and the like), not a full language grammar
+- **THEN** it renders through the generic lexer: plain text with literal highlighting (true/false/null and the like), strings, and comments — not a full language grammar
 
 ### Cursor
 
@@ -64,7 +65,7 @@ The TUI SHALL mark the cursor line with a full-row context-dependent backing.
 #### Context-dependent tint
 
 - **WHEN** the cursor is on a line
-- **THEN** the backing is neutral on context, darker green on added, darker red on removed
+- **THEN** the backing is neutral on context, a deeper green on added, a deeper red on removed — the same hues as the line tint
 
 ### Word wrap
 

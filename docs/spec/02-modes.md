@@ -58,3 +58,14 @@ The TUI SHALL filter the tree by annotations (`f`) and reviewed state (`F`) with
 
 - **WHEN** both filters are on
 - **THEN** the tree shows only annotated, unreviewed files
+
+### A failed re-read keeps the snapshot
+
+The TUI SHALL keep the previous snapshot when a re-read fails and show the error in the statusline.
+
+#### Re-read fails
+
+- **WHEN** a re-read fails (refresh `R`, mode switch, untracked toggle: git unreadable, diff over the snapshot cap)
+- **THEN** the previous snapshot stays, with its annotations and reviewed marks
+- **AND** the statusline shows the error with `R retry`
+- **AND** a successful retry clears the error and replaces the snapshot
