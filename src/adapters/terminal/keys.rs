@@ -62,14 +62,14 @@ impl Tui {
                 }
                 KeyCode::Char('j') if key.modifiers.contains(KeyModifiers::CONTROL) => ed.newline(),
                 KeyCode::Enter => {
-                    let ed = self.editor.take().unwrap();
-                    if ed.is_file_level() {
-                        self.session.annotate_file(&ed.file, &ed.text);
+                    // A terminal that cannot report modifiers (Rex, Apple's
+                    // Terminal) sends a plain Return for Shift+Enter; the
+                    // locally held Shift key disambiguates it — pi's fallback.
+                    if (self.shift_probe)() {
+                        ed.newline();
                     } else {
-                        self.session
-                            .annotate_line(&ed.file, ed.line, ed.kind, &ed.text);
+                        self.save_editor_note();
                     }
-                    self.rebuild_tree();
                 }
                 KeyCode::Backspace => ed.backspace(),
                 KeyCode::Left => ed.left(),
@@ -285,6 +285,20 @@ impl Tui {
 
     /// Open the file-level note editor. The note edits in place in the diff
     /// pane, so focus it like `a` — the editor must be visible.
+    /// Submit the open editor: store the note and rebuild the rows.
+    fn save_editor_note(&mut self) {
+        let Some(ed) = self.editor.take() else {
+            return;
+        };
+        if ed.is_file_level() {
+            self.session.annotate_file(&ed.file, &ed.text);
+        } else {
+            self.session
+                .annotate_line(&ed.file, ed.line, ed.kind, &ed.text);
+        }
+        self.rebuild_tree();
+    }
+
     fn open_file_editor(&mut self) {
         self.pane = Pane::Diff;
         if let Some(file) = self.tree.selected() {

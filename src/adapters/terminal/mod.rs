@@ -23,6 +23,7 @@ use crossterm::event::{
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    supports_keyboard_enhancement,
 };
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -49,20 +50,6 @@ pub struct Exit {
     pub message: String,
 }
 
-/// xterm modifyOtherKeys mode 2 on/off — the legacy companion to the kitty
-/// keyboard protocol: it also reports modified keys (shift/ctrl/alt+enter)
-/// as CSI u sequences. Terminals that know neither protocol ignore both.
-const MODIFY_OTHER_KEYS_ON: &[u8] = b"\x1b[>4;2m";
-const MODIFY_OTHER_KEYS_OFF: &[u8] = b"\x1b[>4m";
-
-/// Write a raw ANSI sequence (crossterm has commands for neither of the
-/// modifyOtherKeys modes).
-fn write_ansi(out: &mut impl io::Write, seq: &[u8]) -> Result<(), Error> {
-    out.write_all(seq)
-        .and_then(|_| out.flush())
-        .map_err(|e| Error::Terminal(e.to_string()))
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Pane {
     Tree,
@@ -87,6 +74,9 @@ pub struct Tui {
     editor: Option<Editor>,
     popup: Popup,
     diff_cache: DiffCache,
+    /// Probe for the locally held Shift key — the fallback Enter
+    /// disambiguation in the editor. A field so tests can pin it.
+    shift_probe: fn() -> bool,
 }
 
 impl Tui {
@@ -115,6 +105,7 @@ impl Tui {
             editor: None,
             popup: Popup::None,
             diff_cache: DiffCache::new(),
+            shift_probe: crate::adapters::layout::shift_held,
         };
         tui.rebuild_tree();
         tui
@@ -183,26 +174,36 @@ impl Tui {
     pub fn run(&mut self) -> Result<Exit, Error> {
         enable_raw_mode().map_err(|e| Error::Terminal(e.to_string()))?;
         let mut stdout = io::stdout();
-        // Modified-key disambiguation the way pi and opencode do it: ask for
-        // the kitty keyboard protocol, then for xterm modifyOtherKeys mode 2.
-        // Each terminal honors what it knows (kitty wins where both exist),
-        // the rest ignore both, and ctrl+j (0x0A) stays the universal
-        // line-break key.
-        execute!(
-            stdout,
-            PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
-        )
-        .map_err(|e| Error::Terminal(e.to_string()))?;
-        write_ansi(&mut stdout, MODIFY_OTHER_KEYS_ON)?;
+        // Modified-key disambiguation the way opencode does it: query the
+        // terminal for the kitty keyboard protocol (the spec's detection
+        // handshake — a flags query raced against a DA1 request) and push it
+        // where confirmed. The xterm modifyOtherKeys fallback is deliberately
+        // not pushed: crossterm cannot parse its `CSI 27;<mods>;<code>~`
+        // reports, so pushing it would swallow modified keys — ctrl+j
+        // included — in every terminal that honors it. ctrl+j (0x0A) stays
+        // the universal line-break key, as in opencode.
+        let kitty = supports_keyboard_enhancement().unwrap_or(false);
         execute!(stdout, EnterAlternateScreen).map_err(|e| Error::Terminal(e.to_string()))?;
+        // The push must follow the alternate-screen switch: Ghostty (Rex's
+        // engine) resets the kitty flags when the alternate screen is entered,
+        // so a push sent before it is silently dropped and modified keys keep
+        // arriving as xterm modifyOtherKeys reports that crossterm rejects.
+        if kitty {
+            execute!(
+                stdout,
+                PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+            )
+            .map_err(|e| Error::Terminal(e.to_string()))?;
+        }
         let backend = CrosstermBackend::new(stdout);
         let mut terminal = Terminal::new(backend).map_err(|e| Error::Terminal(e.to_string()))?;
 
         let result = self.event_loop(&mut terminal);
 
         disable_raw_mode().ok();
-        execute!(terminal.backend_mut(), PopKeyboardEnhancementFlags).ok();
-        write_ansi(terminal.backend_mut(), MODIFY_OTHER_KEYS_OFF).ok();
+        if kitty {
+            execute!(terminal.backend_mut(), PopKeyboardEnhancementFlags).ok();
+        }
         execute!(terminal.backend_mut(), LeaveAlternateScreen).ok();
         result
     }
@@ -330,6 +331,8 @@ mod tests {
         let mut syntax = MockSyntaxPort::new();
         syntax.expect_highlight().returning(|_, _| vec![]);
         let mut tui = Tui::new(session, IconSet::Unicode, Box::new(syntax), layout, scheme);
+        // Tests pin the Shift probe: the real one reads the live keyboard.
+        tui.shift_probe = || false;
         tui.show_tree = false;
         tui.pane = Pane::Diff;
         tui.cursor = 0;
@@ -1135,6 +1138,35 @@ mod tests {
         tui.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
         tui.on_key(key('b'));
         assert_eq!(tui.editor.as_ref().unwrap().text, "a\nb");
+    }
+
+    #[test]
+    fn plain_enter_with_shift_held_breaks_the_line() {
+        // Terminals that cannot report modifiers (Rex, Apple's Terminal)
+        // send a plain Return for Shift+Enter; the locally held Shift key
+        // disambiguates it — pi's fallback.
+        let mut tui = tui_with_note(Scheme::Light);
+        tui.shift_probe = || true;
+        tui.cursor = 0;
+        tui.open_line_editor();
+        let key = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        tui.on_key(key('a'));
+        tui.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(tui.editor.as_ref().unwrap().text, "a\n");
+        tui.on_key(key('b'));
+        assert_eq!(tui.editor.as_ref().unwrap().text, "a\nb");
+        // Without Shift held the same key submits.
+        tui.shift_probe = || false;
+        tui.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(tui.editor.is_none());
+        assert_eq!(
+            tui.session
+                .annotations()
+                .get("a.txt", 1, Kind::Added)
+                .unwrap()
+                .text,
+            "a\nb"
+        );
     }
 
     #[test]

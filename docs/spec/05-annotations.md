@@ -32,6 +32,7 @@ The TUI SHALL attach a note to any diff line — added, removed, or context.
 
 - **WHEN** the editor is open
 - **THEN** `Enter` saves; `shift+enter`, `ctrl+enter`, `alt+enter` or `ctrl+j` breaks the line at the caret; `Esc` cancels
+- **AND** on a terminal that reports a plain `Enter` for `shift+enter` (Rex, Apple's Terminal), a physically held Shift key turns that `Enter` into a line break
 - **AND** `←`/`→`/`↑`/`↓` move the caret within and between the note's lines; `Backspace` deletes at the caret, joining lines at a line start
 
 #### Cancel and remove

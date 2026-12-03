@@ -36,7 +36,7 @@ Every bound key. Cursor movement is arrows-only; out-of-scope features stay unbo
 
 `a`, `A`, `d` and `D` work from either pane: from the tree they focus the diff first. A note renders (and edits in place) as a card: a full-width wash in the note hue, as wide as the line tints.
 
-In the editor: `Enter` saves, `shift+enter` / `ctrl+enter` / `alt+enter` / `ctrl+j` break the line, `Esc` cancels; `←`/`→`/`↑`/`↓` move the caret and `Backspace` deletes at it. An empty editor shows a dim `note…` placeholder.
+In the editor: `Enter` saves, `shift+enter` / `ctrl+enter` / `alt+enter` / `ctrl+j` break the line, `Esc` cancels; on terminals that send a plain `Enter` for `shift+enter` (Rex, Apple's Terminal), holding Shift still breaks the line; `←`/`→`/`↑`/`↓` move the caret and `Backspace` deletes at it. An empty editor shows a dim `note…` placeholder.
 
 ## View and help
 

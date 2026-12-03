@@ -12,11 +12,21 @@ use crate::core::application::ports::LayoutPort;
 type TISInputSourceRef = *const c_void;
 type CFDataRef = *const c_void;
 type CFStringRef = *const c_void;
+/// The event-tap state ID (CGEventSourceStateID is a plain C enum).
+type CGEventSourceStateID = i32;
+/// `kCGEventSourceStateCombinedSessionState`, the state the input system
+/// reports for the current login session.
+const COMBINED_SESSION_STATE: CGEventSourceStateID = 0;
 
 const KEY_ACTION_DOWN: u16 = 0;
 const NO_DEAD_KEYS: u32 = 1;
 /// Carbon modifier bits shifted right 8, as UCKeyTranslate expects.
 const SHIFT: u32 = 2;
+
+/// Virtual key codes of the Shift keys (Carbon Events.h: kVK_Shift,
+/// kVK_RightShift).
+const VK_SHIFT: u16 = 0x38;
+const VK_RIGHT_SHIFT: u16 = 0x3C;
 
 #[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {
@@ -43,6 +53,24 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn CFDataGetBytePtr(data: CFDataRef) -> *const u8;
     fn CFRelease(cf: *const c_void);
+}
+
+/// True when a Shift key is physically down on this Mac — the pi-style
+/// fallback for terminals that report a plain Return for Shift+Enter (Rex,
+/// Apple's Terminal): the state is read while the key event is processed,
+/// which is while the user still holds Shift. Meaningful only when the
+/// terminal runs on the same machine.
+pub fn shift_held() -> bool {
+    // SAFETY: reads the combined event-tap key state; no side effects.
+    unsafe {
+        CGEventSourceKeyState(COMBINED_SESSION_STATE, VK_SHIFT)
+            || CGEventSourceKeyState(COMBINED_SESSION_STATE, VK_RIGHT_SHIFT)
+    }
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGEventSourceKeyState(state: CGEventSourceStateID, key: u16) -> bool;
 }
 
 pub struct LayoutAdapter {
