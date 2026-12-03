@@ -8,7 +8,7 @@ Revue is a Rust + Lua plugin for Rex: a Lua glue opens a review tab, a shell wra
 
 - Never push directly to `master` and never merge a PR yourself: every change goes through a branch and a PR the maintainer squash-merges.
 - The release version is the maintainer's call: never pick, bump, or assume a version, and never create or push a tag on your own — ask which version is being released first.
-- Commit subjects and PR titles: one line in English, first person past tense (`Fixed the defaults merge`), no `type(scope):` prefix, no full stop at the end, empty commit body. The `PR title` workflow enforces what a regex can.
+- Commit subjects and PR titles: one line in English, first person past tense (`Fixed the defaults merge`), no `type(scope):` prefix, no full stop at the end, empty commit body.
 - Format Markdown with `npx --yes prettier@3.9.6 --write "**/*.md"`; CI enforces it. One line per paragraph or list item, never hard-wrapped.
 - All documentation, issues, PRs, and comments are written in English.
 - When a behavior changes, update the matching scenario in `docs/spec/` and the design note; the spec is the contract, so keep it true.

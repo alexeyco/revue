@@ -13,14 +13,6 @@ Closes #
 - **Before:**
   **After:**
 
-**Tried on:**
-
-- [ ] macOS: in the app / tests only
-- [ ] Windows: in the app / tests only
-- [ ] Linux: in the app / tests only
-
-<!-- Delete the platforms you didn't try, and strike out "in the app" or "tests only". Say what you didn't check by hand. -->
-
 ## Merge Danger
 
 **Door:** <!-- two-way (cheap to revert) or one-way (migrates data, rewrites settings, or can't be undone) -->
