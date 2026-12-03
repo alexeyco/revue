@@ -49,6 +49,18 @@ impl Tui {
         if let Some(ed) = self.editor.as_mut() {
             match key.code {
                 KeyCode::Esc => self.editor = None,
+                // A line break at the caret: shift+enter, ctrl+enter or
+                // alt+enter where the terminal reports modifiers (kitty
+                // protocol / xterm modifyOtherKeys), ctrl+j (0x0A)
+                // everywhere. The set matches pi and opencode.
+                KeyCode::Enter
+                    if key.modifiers.intersects(
+                        KeyModifiers::SHIFT | KeyModifiers::ALT | KeyModifiers::CONTROL,
+                    ) =>
+                {
+                    ed.newline()
+                }
+                KeyCode::Char('j') if key.modifiers.contains(KeyModifiers::CONTROL) => ed.newline(),
                 KeyCode::Enter => {
                     let ed = self.editor.take().unwrap();
                     if ed.is_file_level() {
@@ -60,6 +72,10 @@ impl Tui {
                     self.rebuild_tree();
                 }
                 KeyCode::Backspace => ed.backspace(),
+                KeyCode::Left => ed.left(),
+                KeyCode::Right => ed.right(),
+                KeyCode::Up => ed.up(),
+                KeyCode::Down => ed.down(),
                 KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => ed.insert(c),
                 _ => {}
             }

@@ -16,7 +16,10 @@ pub use palette::{Palette, Scheme, palette};
 use std::io;
 use std::time::Duration;
 
-use crossterm::event::{self, Event};
+use crossterm::event::{
+    self, Event, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+    PushKeyboardEnhancementFlags,
+};
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -44,6 +47,20 @@ use treeview::TreeView;
 pub struct Exit {
     pub send: bool,
     pub message: String,
+}
+
+/// xterm modifyOtherKeys mode 2 on/off — the legacy companion to the kitty
+/// keyboard protocol: it also reports modified keys (shift/ctrl/alt+enter)
+/// as CSI u sequences. Terminals that know neither protocol ignore both.
+const MODIFY_OTHER_KEYS_ON: &[u8] = b"\x1b[>4;2m";
+const MODIFY_OTHER_KEYS_OFF: &[u8] = b"\x1b[>4m";
+
+/// Write a raw ANSI sequence (crossterm has commands for neither of the
+/// modifyOtherKeys modes).
+fn write_ansi(out: &mut impl io::Write, seq: &[u8]) -> Result<(), Error> {
+    out.write_all(seq)
+        .and_then(|_| out.flush())
+        .map_err(|e| Error::Terminal(e.to_string()))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -166,6 +183,17 @@ impl Tui {
     pub fn run(&mut self) -> Result<Exit, Error> {
         enable_raw_mode().map_err(|e| Error::Terminal(e.to_string()))?;
         let mut stdout = io::stdout();
+        // Modified-key disambiguation the way pi and opencode do it: ask for
+        // the kitty keyboard protocol, then for xterm modifyOtherKeys mode 2.
+        // Each terminal honors what it knows (kitty wins where both exist),
+        // the rest ignore both, and ctrl+j (0x0A) stays the universal
+        // line-break key.
+        execute!(
+            stdout,
+            PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+        )
+        .map_err(|e| Error::Terminal(e.to_string()))?;
+        write_ansi(&mut stdout, MODIFY_OTHER_KEYS_ON)?;
         execute!(stdout, EnterAlternateScreen).map_err(|e| Error::Terminal(e.to_string()))?;
         let backend = CrosstermBackend::new(stdout);
         let mut terminal = Terminal::new(backend).map_err(|e| Error::Terminal(e.to_string()))?;
@@ -173,6 +201,8 @@ impl Tui {
         let result = self.event_loop(&mut terminal);
 
         disable_raw_mode().ok();
+        execute!(terminal.backend_mut(), PopKeyboardEnhancementFlags).ok();
+        write_ansi(terminal.backend_mut(), MODIFY_OTHER_KEYS_OFF).ok();
         execute!(terminal.backend_mut(), LeaveAlternateScreen).ok();
         result
     }
@@ -272,7 +302,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use pretty_assertions::{assert_eq, assert_ne};
     use ratatui::backend::TestBackend;
-    use ratatui::style::Color;
+    use ratatui::style::{Color, Modifier};
 
     /// A layout that normalizes nothing (US-layout behavior).
     fn passthrough_layout() -> MockLayoutPort {
@@ -317,8 +347,13 @@ mod tests {
             .join("\n")
     }
 
+    /// The diff gutter width of a built Tui: number + pads + separator.
+    fn gw_of(tui: &Tui) -> u16 {
+        (tui.num_width + 3) as u16
+    }
+
     #[test]
-    fn note_row_mirrors_code_row_tints() {
+    fn note_card_mirrors_the_line_tint_structure() {
         for scheme in [Scheme::Dark, Scheme::Light] {
             let mut tui = tui_with_note(scheme);
             let pal = palette(scheme);
@@ -326,35 +361,36 @@ mod tests {
             terminal.draw(|f| tui.draw(f)).unwrap();
             let buf = terminal.backend().buffer();
             // Visual rows: line1 y=0, line2 y=1, its note y=2, line3 y=3.
-            let gw = tui.num_width + 3;
-            // Column 0 is the blue thread on the annotated line and its note rows.
-            assert_eq!(buf[(0, 2)].bg, pal.note);
-            assert_eq!(buf[(0, 1)].bg, pal.note);
-            // Number and visual pad columns (1..gw-1) keep the gutter tint.
-            for x in 1..(gw - 1) as u16 {
+            // The card mirrors the line tints' structure: an accent strip
+            // over the gutter columns, the soft wash over the rest.
+            let gw = gw_of(&tui);
+            let gut = (tui.num_width + 2) as u16;
+            for x in 0..gut {
                 assert_eq!(
                     buf[(x, 2)].bg,
-                    pal.added_gut,
-                    "note number column {x} must match the code gutter ({scheme:?})"
+                    pal.note_gut,
+                    "strip column {x} ({scheme:?})"
                 );
             }
-            assert_eq!(buf[(1, 2)].bg, buf[(1, 1)].bg);
-            // Separator and note content keep the line tint, like the code row.
-            assert_eq!(buf[((gw - 1) as u16, 2)].bg, pal.added_bg);
-            assert_eq!(buf[((gw - 1) as u16, 2)].bg, buf[((gw - 1) as u16, 1)].bg);
-            assert_eq!(buf[(gw as u16, 2)].bg, pal.added_bg);
-            assert_eq!(buf[(gw as u16, 2)].bg, buf[(gw as u16, 1)].bg);
-            // Blank cells must carry an explicit fg: Rex drops a truecolor bg
-            // when the SGR resets the foreground (39;48;2;...).
-            assert_eq!(buf[(0, 2)].fg, pal.gray);
-            assert_ne!(buf[(0, 2)].fg, Color::Reset);
-            // Plain code text also carries an explicit fg (scheme base text).
-            assert_eq!(buf[(gw as u16, 1)].fg, pal.text);
+            for x in gut..40 {
+                assert_eq!(buf[(x, 2)].bg, pal.note_bg, "wash column {x} ({scheme:?})");
+            }
+            assert_eq!(buf[(gw, 2)].fg, pal.note);
+            // No italic: the wash marks the note, not the letterform.
+            assert!(!buf[(gw, 2)].modifier.contains(Modifier::ITALIC));
+            // Blank cells carry an explicit fg: Rex drops a truecolor bg when
+            // the SGR resets the foreground (39;48;2;...).
+            assert_eq!(buf[(1, 2)].fg, pal.gray);
+            assert_ne!(buf[(1, 2)].fg, Color::Reset);
+            // The code line above keeps its own tints: its gutter strip in
+            // the added hue, plain code text in the scheme base color.
+            assert_eq!(buf[(0, 1)].bg, pal.added_gut);
+            assert_eq!(buf[(gw, 1)].fg, pal.text);
         }
     }
 
     #[test]
-    fn open_editor_note_row_stays_tinted() {
+    fn editor_note_row_is_a_card() {
         for scheme in [Scheme::Dark, Scheme::Light] {
             let mut tui = tui_with_note(scheme);
             // Cursor on the annotated line, inline editor open (as when typing).
@@ -365,22 +401,29 @@ mod tests {
             let mut terminal = Terminal::new(TestBackend::new(40, 10)).unwrap();
             terminal.draw(|f| tui.draw(f)).unwrap();
             let buf = terminal.backend().buffer();
-            let gw = tui.num_width + 3;
-            assert_eq!(buf[(0, 2)].bg, pal.note);
-            for x in 1..(gw - 1) as u16 {
+            // The live input renders in the same card: strip and wash.
+            let gut = (tui.num_width + 2) as u16;
+            for x in 0..gut {
                 assert_eq!(
                     buf[(x, 2)].bg,
-                    pal.added_gut,
-                    "editor note number column {x} must match the code gutter ({scheme:?})"
+                    pal.note_gut,
+                    "editor strip column {x} ({scheme:?})"
                 );
             }
-            assert_eq!(buf[((gw - 1) as u16, 2)].bg, pal.added_bg);
-            assert_eq!(buf[(gw as u16, 2)].bg, pal.added_bg);
+            for x in gut..40u16 {
+                assert_eq!(
+                    buf[(x, 2)].bg,
+                    pal.note_bg,
+                    "editor wash column {x} ({scheme:?})"
+                );
+            }
+            let text: String = (0..40).map(|x| buf[(x, 2)].symbol()).collect();
+            assert!(text.contains("Нет"));
         }
     }
 
     #[test]
-    fn context_note_content_is_transparent() {
+    fn context_note_is_a_card_too() {
         for scheme in [Scheme::Dark, Scheme::Light] {
             let mut git = MockGitPort::new();
             git.expect_root().returning(|| Ok("/repo".into()));
@@ -410,13 +453,13 @@ mod tests {
             let mut terminal = Terminal::new(TestBackend::new(40, 10)).unwrap();
             terminal.draw(|f| tui.draw(f)).unwrap();
             let buf = terminal.backend().buffer();
-            let gw = tui.num_width + 3;
-            // Context code line y=0, its note y=1: content stays transparent.
-            assert_eq!(buf[(gw as u16, 1)].bg, Color::Reset);
-            assert_eq!(buf[(gw as u16, 1)].bg, buf[(gw as u16, 0)].bg);
-            // Number columns of a context note are transparent too; thread stays note color.
-            assert_eq!(buf[(1, 1)].bg, Color::Reset);
-            assert_eq!(buf[(0, 1)].bg, pal.note);
+            let gw = gw_of(&tui);
+            // Context code line y=0 stays transparent; its note y=1 is a
+            // card regardless of the line kind — number columns included.
+            assert_eq!(buf[(gw, 0)].bg, Color::Reset);
+            assert_eq!(buf[(gw, 1)].bg, pal.note_bg, "the content keeps the wash");
+            assert_eq!(buf[(1, 1)].bg, pal.note_gut, "the strip covers the gutter");
+            assert_eq!(buf[(0, 1)].bg, pal.note_gut);
         }
     }
 
@@ -918,13 +961,17 @@ mod tests {
             let mut terminal = Terminal::new(TestBackend::new(40, 10)).unwrap();
             terminal.draw(|f| tui.draw(f)).unwrap();
             let buf = terminal.backend().buffer();
-            // Row 0 is the file note: a note-color thread at column 0, a
-            // transparent gutter, the file icon, then the italic text.
-            assert_eq!(buf[(0, 0)].bg, pal.note);
-            assert_eq!(buf[(1, 0)].bg, Color::Reset);
-            assert_eq!(buf[(6, 0)].symbol(), "▪");
-            assert_eq!(buf[(6, 0)].fg, pal.note);
-            assert_eq!(buf[(8, 0)].fg, pal.note);
+            // Row 0 is the file note: the same card as a line note — the
+            // accent strip over the gutter columns, the wash over the rest.
+            let gw = gw_of(&tui);
+            let gut = (tui.num_width + 2) as u16;
+            for x in 0..gut {
+                assert_eq!(buf[(x, 0)].bg, pal.note_gut, "strip col {x} ({scheme:?})");
+            }
+            for x in gut..40 {
+                assert_eq!(buf[(x, 0)].bg, pal.note_bg, "wash col {x} ({scheme:?})");
+            }
+            assert_eq!(buf[(gw, 0)].fg, pal.note);
             let text: String = (0..40).map(|x| buf[(x, 0)].symbol()).collect();
             assert!(text.contains("whole file note"));
             // The code starts below the note row.
@@ -1004,6 +1051,200 @@ mod tests {
                 .annotations()
                 .get("a.txt", 2, Kind::Added)
                 .is_some()
+        );
+    }
+
+    #[test]
+    fn arrow_keys_move_the_caret_in_the_editor() {
+        let mut tui = tui_with_note(Scheme::Light);
+        tui.cursor = 0; // on `alpha`, no note: a fresh editor
+        tui.open_line_editor();
+        let key = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        tui.on_key(key('a'));
+        tui.on_key(key('b'));
+        assert_eq!(tui.editor.as_ref().unwrap().text, "ab");
+        tui.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        tui.on_key(key('X'));
+        // The insert landed at the caret, not at the end.
+        assert_eq!(tui.editor.as_ref().unwrap().text, "aXb");
+        tui.on_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert_eq!(tui.editor.as_ref().unwrap().text, "ab");
+    }
+
+    #[test]
+    fn shift_enter_breaks_the_line() {
+        let mut tui = tui_with_note(Scheme::Light);
+        tui.cursor = 0;
+        tui.open_line_editor();
+        let key = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        tui.on_key(key('a'));
+        tui.on_key(key('b'));
+        tui.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        tui.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
+        tui.on_key(key('c'));
+        assert_eq!(tui.editor.as_ref().unwrap().text, "a\ncb");
+        // Enter (unmodified) still saves, newline included.
+        tui.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(
+            tui.session
+                .annotations()
+                .get("a.txt", 1, Kind::Added)
+                .unwrap()
+                .text,
+            "a\ncb"
+        );
+    }
+
+    #[test]
+    fn ctrl_j_breaks_the_line_too() {
+        // The universal fallback: legacy terminals cannot tell shift+enter
+        // from enter, but ctrl+j (0x0A) always arrives.
+        let mut tui = tui_with_note(Scheme::Light);
+        tui.cursor = 0;
+        tui.open_line_editor();
+        let key = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        tui.on_key(key('a'));
+        tui.on_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL));
+        tui.on_key(key('b'));
+        assert_eq!(tui.editor.as_ref().unwrap().text, "a\nb");
+    }
+
+    #[test]
+    fn alt_enter_breaks_the_line_too() {
+        // Terminals that send alt+enter as an ESC prefix arrive as
+        // Enter with the ALT modifier.
+        let mut tui = tui_with_note(Scheme::Light);
+        tui.cursor = 0;
+        tui.open_line_editor();
+        let key = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        tui.on_key(key('a'));
+        tui.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
+        tui.on_key(key('b'));
+        assert_eq!(tui.editor.as_ref().unwrap().text, "a\nb");
+    }
+
+    #[test]
+    fn ctrl_enter_breaks_the_line_too() {
+        // opencode binds ctrl+return as well; modifier-aware terminals
+        // report it as Enter with the CONTROL modifier.
+        let mut tui = tui_with_note(Scheme::Light);
+        tui.cursor = 0;
+        tui.open_line_editor();
+        let key = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        tui.on_key(key('a'));
+        tui.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
+        tui.on_key(key('b'));
+        assert_eq!(tui.editor.as_ref().unwrap().text, "a\nb");
+    }
+
+    #[test]
+    fn empty_editor_shows_the_placeholder() {
+        let mut tui = tui_with_note(Scheme::Light);
+        tui.cursor = 0; // on `alpha`, no note
+        tui.on_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        let pal = palette(Scheme::Light);
+        let mut terminal = Terminal::new(TestBackend::new(40, 10)).unwrap();
+        terminal.draw(|f| tui.draw(f)).unwrap();
+        let buf = terminal.backend().buffer();
+        // The input row is the card under the line: the accent strip, then
+        // the dim placeholder on the content column.
+        assert_eq!(buf[(0, 1)].bg, pal.note_gut);
+        assert_eq!(buf[(5, 1)].bg, pal.note_bg);
+        let text: String = (0..40).map(|x| buf[(x, 1)].symbol()).collect();
+        assert!(text.contains("note…"), "placeholder row: {text}");
+        assert_eq!(buf[(gw_of(&tui), 1)].fg, pal.gray);
+        for x in 0..40u16 {
+            assert!(
+                buf[(x, 1)].bg == pal.note_bg || buf[(x, 1)].bg == pal.note_gut,
+                "card column {x}"
+            );
+        }
+    }
+
+    #[test]
+    fn multiline_note_renders_as_one_card() {
+        let mut tui = tui_with_note(Scheme::Light);
+        tui.session
+            .annotate_line("a.txt", 2, Kind::Added, "first\nsecond");
+        let pal = palette(Scheme::Light);
+        let mut terminal = Terminal::new(TestBackend::new(40, 10)).unwrap();
+        terminal.draw(|f| tui.draw(f)).unwrap();
+        let buf = terminal.backend().buffer();
+        // Visual rows: alpha y=0, beta y=1, its note lines y=2 and y=3,
+        // gamma y=4 — the whole note one washed card.
+        let row = |y: u16| -> String { (0..40u16).map(|x| buf[(x, y)].symbol()).collect() };
+        assert!(row(2).contains("first"));
+        assert!(row(3).contains("second"));
+        let gut = (tui.num_width + 2) as u16;
+        for y in [2u16, 3] {
+            for x in 0..gut {
+                assert_eq!(buf[(x, y)].bg, pal.note_gut, "strip ({x},{y})");
+            }
+            for x in gut..40u16 {
+                assert_eq!(buf[(x, y)].bg, pal.note_bg, "wash ({x},{y})");
+            }
+        }
+        assert!(row(4).contains("gamma"), "the code follows the card");
+    }
+
+    #[test]
+    fn multiline_editor_caret_lands_on_its_own_line() {
+        // Regression: the caret row was counted within the logical line,
+        // not across the note's rows, so the cursor stayed on the first row.
+        let mut tui = tui_with_note(Scheme::Light);
+        tui.cursor = 0;
+        tui.open_line_editor();
+        let key = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        tui.on_key(key('a'));
+        tui.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
+        tui.on_key(key('b'));
+        assert_eq!(tui.editor.as_ref().unwrap().text, "a\nb");
+        let mut terminal = Terminal::new(TestBackend::new(40, 10)).unwrap();
+        terminal.draw(|f| tui.draw(f)).unwrap();
+        let buf = terminal.backend().buffer();
+        // Rows: alpha y=0, note line "a" y=1, note line "b" y=2, beta y=3.
+        let row = |y: u16| -> String { (0..40u16).map(|x| buf[(x, y)].symbol()).collect() };
+        assert!(row(1).trim().ends_with('a'));
+        assert!(row(2).trim().ends_with('b'));
+        // The backend cursor sits on the second note row (y=2), not the first.
+        assert_eq!(terminal.backend().cursor_position().y, 2);
+    }
+
+    #[test]
+    fn file_editor_scrolls_into_view() {
+        // The file editor opens at the top of the diff; with the cursor deep
+        // in the file the view must scroll to it, not leave it off-screen.
+        let mut git = MockGitPort::new();
+        git.expect_root().returning(|| Ok("/repo".into()));
+        git.expect_changed_diff().returning(|| Ok(String::new()));
+        git.expect_untracked()
+            .returning(|| Ok(vec!["long.txt".into()]));
+        let text: String = (1..=60).map(|i| format!("line {i}\n")).collect();
+        git.expect_read_file()
+            .returning(move |_| Ok(Some(text.clone())));
+        let session = Session::open(Box::new(git)).unwrap();
+        let mut syntax = MockSyntaxPort::new();
+        syntax.expect_highlight().returning(|_, _| vec![]);
+        let mut tui = Tui::new(
+            session,
+            IconSet::Unicode,
+            Box::new(syntax),
+            Box::new(passthrough_layout()),
+            Scheme::Light,
+        );
+        tui.show_tree = false;
+        tui.pane = Pane::Diff;
+        tui.cursor = 40; // scrolled well past the first screen
+        tui.on_key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::NONE));
+        assert!(tui.editor.is_some());
+        let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
+        terminal.draw(|f| tui.draw(f)).unwrap();
+        // The viewport starts at the editor card, not at the scrolled line.
+        let text = buffer_text(&terminal);
+        assert!(text.contains("note…"), "the file editor is on screen");
+        assert!(
+            !text.contains("line 41"),
+            "the view scrolled up to the editor"
         );
     }
 
@@ -1258,27 +1499,24 @@ mod tests {
             file: Some("a.txt"),
             session: &session,
             pal: &pal,
-            icons: IconSet::Unicode,
             num_width: 3,
             wrap: true,
             highlighted: &[],
             editor: None,
         };
-        let (rows, meta) = build_diff_rows(&ctx, 40);
+        let (rows, _meta) = build_diff_rows(&ctx, 40);
         // Three code rows; the note row follows its annotated line (index 1).
         assert_eq!(rows.len(), 4);
         assert!(rows[2].note);
         assert_eq!(rows[2].line, 1);
         assert!(rows[2].first);
-        assert!(meta[1].thread);
-        assert!(!meta[0].thread);
+        assert!(rows[2].caret.is_none(), "a saved note has no caret");
         // With the editor open on line 2, its text replaces the saved note.
         let ed = super::Editor::open_line("a.txt".into(), 2, Kind::Added, "edited".into());
         let ctx = RowsCtx {
             file: Some("a.txt"),
             session: &session,
             pal: &pal,
-            icons: IconSet::Unicode,
             num_width: 3,
             wrap: true,
             highlighted: &[],
@@ -1293,6 +1531,11 @@ mod tests {
             .filter(|t| !t.trim().is_empty())
             .collect();
         assert!(text.contains("edited"));
-        assert!(note_row.caret, "the editor note carries the caret");
+        // The caret sits after the 6-char text, on the content column (gw=6).
+        assert_eq!(
+            note_row.caret,
+            Some(12),
+            "the editor note carries the caret"
+        );
     }
 }

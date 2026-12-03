@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Attach single-line notes to diff lines or whole files and manage them. See [constraints](../constraints.md) and [glossary](../glossary.md).
+Attach notes to diff lines or whole files and manage them. See [constraints](../constraints.md) and [glossary](../glossary.md).
 
 ## Requirements
 
@@ -24,8 +24,15 @@ The TUI SHALL attach a note to any diff line — added, removed, or context.
 #### In-place editor
 
 - **WHEN** the editor opens
-- **THEN** the note row under the cursor line becomes the live input, word-wrapped, with the terminal's own cursor at the input position
-- **AND** the view stays in place, scrolling only if a long note's caret would fall below the viewport
+- **THEN** the note card under the cursor line becomes the live input, word-wrapped, with the terminal's own cursor at the caret position
+- **AND** an empty editor shows a dim `note…` placeholder in the card
+- **AND** the view stays in place, scrolling only to keep the caret row on screen
+
+#### Editing keys
+
+- **WHEN** the editor is open
+- **THEN** `Enter` saves; `shift+enter`, `ctrl+enter`, `alt+enter` or `ctrl+j` breaks the line at the caret; `Esc` cancels
+- **AND** `←`/`→`/`↑`/`↓` move the caret within and between the note's lines; `Backspace` deletes at the caret, joining lines at a line start
 
 #### Cancel and remove
 
@@ -40,18 +47,20 @@ The TUI SHALL attach a note to any diff line — added, removed, or context.
 
 ### Note appearance
 
-The TUI SHALL link a note to its line visually.
+The TUI SHALL render a note as a card under its line.
 
-#### Thread and hook
+#### Card
 
 - **WHEN** a line is annotated
-- **THEN** a continuous thread in the note's color marks the gutter column from the line through all note rows
-- **AND** a bold hook arrow (`↳`) leads from the line into the note; the note text is italic, scheme-aware yellow/amber, always word-wrapped
+- **THEN** the note renders as rows directly under the line, mirroring the line tints' structure: an accent tint in the note hue over the first cells — the same width as a code row's gutter tint — and a soft wash over the rest of every row
+- **AND** the text starts on the code content column, note-colored, word-wrapped, not italic
+- **AND** the whole note (every wrapped row, every line) reads as one card
 
-#### Tint linkage
+#### Multi-line notes
 
-- **WHEN** a note row is drawn
-- **THEN** its number columns keep the gutter tint and its content keeps the line tint (transparent for context)
+- **WHEN** a note's text spans several lines
+- **THEN** each line renders as its own wrapped rows inside the same card
+- **AND** it is delivered as multi-line text, header and quote unchanged
 
 ### Hunk expansion
 
@@ -64,19 +73,20 @@ The TUI SHALL expand a note to its hunk range when the text contains the whole w
 
 ### File annotation
 
-The TUI SHALL attach a file-level note with `A` and show it as note rows at the top of the diff.
+The TUI SHALL attach a file-level note with `A` and show it as a card at the top of the diff.
 
 #### File note
 
 - **WHEN** `A` is pressed and the editor is submitted
 - **THEN** the note is stored for the whole file, delivered as `## path (file-level)`
-- **AND** the editor opens in place, in the note's rows at the top of the diff, like a line note
+- **AND** the editor opens in place, in the note's card at the top of the diff, like a line note
+- **AND** the view scrolls to the card when it opens above the viewport
 
 #### File note appearance
 
 - **WHEN** the selected file has a file-level note
-- **THEN** its rows render above the first line — above the empty-diff placeholder when the file has no lines — with a thread in the note color in the gutter column, the file-type icon in the note color leading the first row, italic text, always word-wrapped
-- **AND** the cursor never rests on them
+- **THEN** its card renders above the first line — above the empty-diff placeholder when the file has no lines — with the same accent strip and wash
+- **AND** the cursor never rests on its rows
 
 #### Delete file note
 
@@ -100,7 +110,7 @@ The TUI SHALL list every annotation in a popup on `@`.
 #### Open and navigate
 
 - **WHEN** `@` is pressed and annotations exist
-- **THEN** a popup lists them (at most twelve rows, scrolling inside beyond that)
+- **THEN** a popup lists them (at most twelve rows, scrolling inside beyond that; a multi-line note shows its first line)
 - **AND** `↑`/`↓` chooses, `Enter` jumps and reveals the line, `Esc` closes
 
 #### No annotations

@@ -57,8 +57,10 @@ impl Tui {
             } else {
                 ann.line.to_string()
             };
+            // A multi-line note shows its first line in the one-row list.
+            let first = ann.text.lines().next().unwrap_or("");
             lines.push(Line::from(Span::styled(
-                format!("{}:{} {}", ann.file, loc, ann.text),
+                format!("{}:{} {}", ann.file, loc, first),
                 style,
             )));
         }

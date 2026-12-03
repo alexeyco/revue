@@ -22,7 +22,7 @@ The TUI SHALL show one right-aligned line number per row: the new side for added
 - **WHEN** the diff is drawn
 - **THEN** a purely visual pad column in the gutter tint follows the number column, with no functional meaning
 - **AND** a separator column in the line tint follows the pad, before the code
-- **AND** on note rows the hook and note text start after both columns
+- **AND** on note rows the leading icon and note text start after both columns
 
 ### Color-only change marking
 

@@ -8,7 +8,6 @@ use ratatui::widgets::Paragraph;
 use crate::core::application::session::Session;
 use crate::core::domain::annotation::Kind;
 use crate::core::domain::diff::{DiffLine, LineKind};
-use crate::core::domain::icons::IconSet;
 use crate::core::domain::syntax::Role;
 
 use super::Pane;
@@ -32,20 +31,22 @@ impl Tui {
     }
 
     /// Cache key for the expanded diff rows (content, layout, notes, editor).
-    /// The editor enters as its target plus text — a line's logical index or
-    /// the file note — so a pure text change reads as "same target, new
-    /// text": the splice case.
+    /// The editor enters as its target, text and caret, so a same-target
+    /// change (typing, a caret move) reads as "same target, new text": the
+    /// splice case.
     fn diff_key(&self, width: u16) -> DiffKey {
         let file = self.selected_file().unwrap_or("").to_string();
         let editor = match self.editor.as_ref() {
             Some(ed) if ed.file == file && ed.is_file_level() => Some(EditorRef::File {
                 text: ed.text.clone(),
+                caret: ed.caret,
             }),
             Some(ed) if ed.file == file => {
                 self.line_index_of(&ed.file, ed.line, ed.kind)
                     .map(|li| EditorRef::Line {
                         li,
                         text: ed.text.clone(),
+                        caret: ed.caret,
                     })
             }
             _ => None,
@@ -103,14 +104,7 @@ impl Tui {
         }
         let height = inner.height as usize;
         let nw = self.num_width;
-        let gw = nw + 3; // left thread + number + visual pad + separator
-        // Notes hang off the code text's left edge via a hook-arrow glyph.
-        let hook = "\u{21B3}"; // ↳
-        // The file-level note leads its rows with the file-type icon.
-        let file_icon = self
-            .selected_file()
-            .map(|p| self.icons.file(p))
-            .unwrap_or("");
+        let gw = nw + 3; // left pad + number + visual pad + separator
         // Rebuild the expanded rows only when content/layout/notes change;
         // cursor moves reuse the cache so scrolling large files stays cheap.
         let key = self.diff_key(inner.width);
@@ -118,7 +112,6 @@ impl Tui {
             file: self.tree.selected(),
             session: &self.session,
             pal: &self.pal,
-            icons: self.icons,
             num_width: nw,
             wrap: self.wrap,
             highlighted: &self.highlighted,
@@ -143,12 +136,15 @@ impl Tui {
         let mut start = cursor_v
             .saturating_sub(height / 2)
             .min(total.saturating_sub(height));
-        // Only scroll when the editor's caret row would fall below the viewport;
-        // a short note keeps the cursor exactly where it was (no jump on `a`).
-        if let Some(last) = vrows.iter().rposition(|vr| vr.note && vr.caret)
-            && last >= start + height
-        {
-            start = last.saturating_sub(height.saturating_sub(1));
+        // Keep the editor's caret row on screen — from above or below — while
+        // a short note leaves the cursor exactly where it was (no jump on `a`).
+        if let Some(caret_row) = vrows.iter().rposition(|vr| vr.caret.is_some()) {
+            if caret_row < start {
+                // The editor opened above the viewport (a file note): show it.
+                start = caret_row;
+            } else if caret_row >= start + height {
+                start = caret_row.saturating_sub(height.saturating_sub(1));
+            }
         }
         let mut out: Vec<Line> = Vec::new();
         let mut caret_pos: Option<(u16, u16)> = None;
@@ -157,119 +153,56 @@ impl Tui {
                 line: li,
                 first,
                 note,
-                file: file_row,
+                file: _,
                 caret: ed_caret,
                 spans: content,
             } = vr;
-            if *note && *file_row {
-                // A file-level note row: no code row to mirror, so only the
-                // thread column carries a tint (the note color) while the
-                // number, pad and separator columns stay transparent; the
-                // file-type icon in the note color leads the first row where
-                // a line note carries its hook.
-                // Rex drops a truecolor background when the SGR also resets
-                // the foreground (39;48;2;...), so the thread span carries an
-                // explicit foreground.
-                let shade = |s: Style, b: Option<Color>| match b {
-                    Some(b) => {
-                        let s = s.bg(b);
-                        match s.fg {
-                            None | Some(Color::Reset) => s.fg(pal.gray),
-                            _ => s,
-                        }
-                    }
-                    None => s,
-                };
-                let mut spans = Vec::new();
-                let mut w = gw;
-                spans.push(Span::styled(" ", shade(Style::default(), Some(pal.note))));
-                spans.push(Span::styled(" ".repeat(nw), Style::default()));
-                spans.push(Span::styled(" ", Style::default()));
-                spans.push(Span::styled(" ", Style::default()));
-                let pad = file_icon.width() + 1;
-                if *first {
-                    spans.push(Span::styled(file_icon, Style::default().fg(pal.note)));
-                    spans.push(Span::styled(" ", Style::default()));
-                } else {
-                    spans.push(Span::styled(" ".repeat(pad), Style::default()));
-                }
-                w += pad;
-                for (c, t) in content {
-                    w += t.width();
-                    spans.push(Span::styled(
-                        t.as_str(),
-                        Style::default().fg(*c).add_modifier(Modifier::ITALIC),
-                    ));
-                }
-                if *ed_caret {
-                    // The terminal's own cursor marks the input position.
-                    let x = inner.x + (w as u16).min(inner.width.saturating_sub(1));
-                    caret_pos = Some((x, inner.y + row_idx as u16));
-                }
-                out.push(Line::from(spans));
-                continue;
-            }
-            let m = &meta[*li];
             if *note {
-                // The note row mirrors the code row: number columns keep the
-                // gutter tint, the content keeps the line tint — transparent for
-                // context lines, just like the untouched code line itself.
-                let tint = m.line_bg;
-                // Rex drops a truecolor background when the SGR resets the
-                // foreground (39;48;2;...), so blank spans carry an explicit fg.
-                let shade = |s: Style, b: Option<Color>| match b {
-                    Some(b) => {
-                        let s = s.bg(b);
-                        match s.fg {
-                            None | Some(Color::Reset) => s.fg(pal.gray),
-                            _ => s,
-                        }
+                // A note card, mirroring the structure of the line tints:
+                // the first cells — the same width as a code row's gutter
+                // tint — carry the note accent tint, the rest of every row
+                // the soft note wash. No glyph, no thread: the strip marks
+                // the note the way the gutter tint marks an added line.
+                // Rex drops a truecolor background when the SGR also resets
+                // the foreground (39;48;2;...), so blank spans carry an
+                // explicit foreground.
+                let bg_of = |s: Style, b: Color| {
+                    let s = s.bg(b);
+                    match s.fg {
+                        None | Some(Color::Reset) => s.fg(pal.gray),
+                        _ => s,
                     }
-                    None => s,
                 };
-                let nbg = |s: Style| shade(s, tint);
-                let gbg = |s: Style| shade(s, m.gut_bg);
-                let mut spans = Vec::new();
+                // The accent strip spans the gutter columns; the separator
+                // column and the content keep the wash.
+                let gut_w = nw + 2;
+                let mut spans = vec![
+                    Span::styled(" ".repeat(gut_w), bg_of(Style::default(), pal.note_gut)),
+                    Span::styled(" ".repeat(gw - gut_w), bg_of(Style::default(), pal.note_bg)),
+                ];
                 let mut w = gw;
-                // Column 0 is the note-color thread; number columns and the
-                // visual pad keep the gutter tint, the separator (before the
-                // hook) the line tint.
-                spans.push(Span::styled(" ", shade(Style::default(), Some(pal.note))));
-                spans.push(Span::styled(" ".repeat(nw), gbg(Style::default())));
-                spans.push(Span::styled(" ", gbg(Style::default())));
-                spans.push(Span::styled(" ", nbg(Style::default())));
-                let pad = hook.width() + 1;
-                if *first {
-                    spans.push(Span::styled(
-                        hook,
-                        nbg(Style::default().fg(pal.note).add_modifier(Modifier::BOLD)),
-                    ));
-                    spans.push(Span::styled(" ", nbg(Style::default())));
-                } else {
-                    spans.push(Span::styled(" ".repeat(pad), nbg(Style::default())));
-                }
-                w += pad;
                 for (c, t) in content {
                     w += t.width();
                     spans.push(Span::styled(
                         t.as_str(),
-                        nbg(Style::default().fg(*c).add_modifier(Modifier::ITALIC)),
+                        bg_of(Style::default().fg(*c), pal.note_bg),
                     ));
                 }
-                if *ed_caret {
+                if let Some(x) = ed_caret {
                     // The terminal's own cursor marks the input position.
-                    let x = inner.x + (w as u16).min(inner.width.saturating_sub(1));
+                    let x = inner.x + (*x as u16).min(inner.width.saturating_sub(1));
                     caret_pos = Some((x, inner.y + row_idx as u16));
                 }
                 if w < inner.width as usize {
                     spans.push(Span::styled(
                         " ".repeat(inner.width as usize - w),
-                        nbg(Style::default()),
+                        bg_of(Style::default(), pal.note_bg),
                     ));
                 }
                 out.push(Line::from(spans));
                 continue;
             }
+            let m = &meta[*li];
             let is_cursor = *li == cursor && focused;
             // As in the note row, blank spans need an explicit fg so Rex keeps
             // the truecolor background (it drops bg on a 39;48;2;... SGR).
@@ -285,18 +218,10 @@ impl Tui {
             };
             let bg = |s: Style| apply(s, if is_cursor { Some(m.sel) } else { m.line_bg });
             let gbg = |s: Style| apply(s, if is_cursor { Some(m.sel) } else { m.gut_bg });
-            // Column 0: a blue thread marks the annotated line and its note rows.
-            let mbg = |s: Style| {
-                if m.thread {
-                    apply(s, Some(pal.note))
-                } else {
-                    gbg(s)
-                }
-            };
             let mut spans = Vec::new();
             let mut w = 0;
             if *first {
-                spans.push(Span::styled(" ", mbg(Style::default())));
+                spans.push(Span::styled(" ", gbg(Style::default())));
                 w += 1;
                 spans.push(Span::styled(
                     m.num_s.as_str(),
@@ -309,7 +234,7 @@ impl Tui {
                 spans.push(Span::styled(" ", bg(Style::default())));
                 w += 1;
             } else {
-                spans.push(Span::styled(" ", mbg(Style::default())));
+                spans.push(Span::styled(" ", gbg(Style::default())));
                 spans.push(Span::styled(" ".repeat(nw), gbg(Style::default())));
                 spans.push(Span::styled(" ", gbg(Style::default())));
                 spans.push(Span::styled(" ", bg(Style::default())));
@@ -357,7 +282,6 @@ pub(super) struct RowsCtx<'a> {
     pub(super) file: Option<&'a str>,
     pub(super) session: &'a Session,
     pub(super) pal: &'a Palette,
-    pub(super) icons: IconSet,
     pub(super) num_width: usize,
     pub(super) wrap: bool,
     pub(super) highlighted: &'a [Vec<(Role, String)>],
@@ -385,16 +309,15 @@ pub(super) fn build_diff_rows(ctx: &RowsCtx, width: u16) -> (Vec<VisualRow>, Vec
 /// The file-level note rows, above the first line. While the file editor is
 /// open on this file, its text replaces the saved note and carries the caret.
 fn file_note_rows(ctx: &RowsCtx, width: u16) -> Vec<VisualRow> {
-    use unicode_width::UnicodeWidthStr;
     let Some(file) = ctx.file else {
         return Vec::new();
     };
-    let editing = match ctx.editor {
-        Some(ed) => ed.is_file_level() && ed.file == file,
-        None => false,
+    let ed_here = match ctx.editor {
+        Some(ed) => (ed.is_file_level() && ed.file == file).then_some(ed),
+        None => None,
     };
-    let text: Option<String> = if editing {
-        ctx.editor.map(|ed| ed.text.clone())
+    let text: Option<String> = if let Some(ed) = ed_here {
+        Some(ed.text.clone())
     } else {
         ctx.session
             .annotations()
@@ -404,23 +327,115 @@ fn file_note_rows(ctx: &RowsCtx, width: u16) -> Vec<VisualRow> {
     let Some(text) = text else {
         return Vec::new();
     };
-    let icon = ctx.icons.file(file);
-    let note_pre = ctx.num_width + 3 + icon.width() + 1;
-    let note_avail = (width as usize).saturating_sub(note_pre).max(1);
-    let rows = wrap_spans(vec![(ctx.pal.note, text)], note_avail);
-    let n = rows.len();
-    rows.into_iter()
+    note_card_rows(
+        ctx,
+        width,
+        &text,
+        ed_here.map(|ed| ed.caret),
+        true,
+        usize::MAX,
+    )
+}
+
+/// The note card rows for one note text: each logical line wraps at word
+/// boundaries; the caret (a char index into the text, present only while
+/// editing) marks the live input position; the empty editor shows a dim
+/// placeholder instead. The text starts on the code content column.
+fn note_card_rows(
+    ctx: &RowsCtx,
+    width: u16,
+    text: &str,
+    caret: Option<usize>,
+    file_row: bool,
+    line: usize,
+) -> Vec<VisualRow> {
+    let content_start = ctx.num_width + 3;
+    let avail = (width as usize).saturating_sub(content_start).max(1);
+    let (line_rows, caret_pos) = if text.is_empty() && caret.is_some() {
+        // A fresh editor: the placeholder marks where the input goes.
+        (
+            vec![vec![(ctx.pal.gray, "note…".to_string())]],
+            Some((0usize, 0usize)),
+        )
+    } else {
+        wrap_note_lines(text, caret, ctx.pal.note, avail)
+    };
+    line_rows
+        .into_iter()
         .enumerate()
-        .map(|(r, row)| VisualRow {
-            // Not a logical line: `usize::MAX` can never index `meta`.
-            line: usize::MAX,
-            first: r == 0,
-            note: true,
-            file: true,
-            caret: editing && r + 1 == n,
-            spans: row,
+        .map(|(r, row)| {
+            let caret = caret_pos
+                .filter(|(cr, _)| *cr == r)
+                .map(|(_, cell)| content_start + cell);
+            VisualRow {
+                line,
+                first: r == 0,
+                note: true,
+                file: file_row,
+                caret,
+                spans: row,
+            }
         })
         .collect()
+}
+
+/// A note's wrapped rows: one span list per visual row.
+type WrappedSpans = Vec<Vec<(Color, String)>>;
+
+/// The caret's visual position: (row, cell column) within wrapped rows.
+type CaretPos = (usize, usize);
+
+/// Wrap a (possibly multi-line) note text into visual rows and locate the
+/// caret: (rows of spans, its (row, cell) within them).
+fn wrap_note_lines(
+    text: &str,
+    caret: Option<usize>,
+    color: Color,
+    width: usize,
+) -> (WrappedSpans, Option<CaretPos>) {
+    let mut rows = Vec::new();
+    let mut caret_pos = None;
+    let mut offset = 0usize; // chars consumed, newlines included
+    for logical in text.split('\n') {
+        let len = logical.chars().count();
+        let wrapped = wrap_spans(vec![(color, logical.to_string())], width);
+        if let Some(k) = caret
+            && k >= offset
+            && k - offset <= len
+            && caret_pos.is_none()
+        {
+            // The caret row index must skip the rows of the lines above.
+            let row_offset = rows.len();
+            caret_pos = caret_in_rows(&wrapped, k - offset).map(|(r, cell)| (row_offset + r, cell));
+        }
+        offset += len + 1;
+        rows.extend(wrapped);
+    }
+    (rows, caret_pos)
+}
+
+/// The (row, cell-column) of char index `k` within wrapped rows. Spaces
+/// dropped at wrap boundaries make the mapping approximate right there.
+fn caret_in_rows(rows: &[Vec<(Color, String)>], k: usize) -> Option<CaretPos> {
+    use unicode_width::UnicodeWidthChar;
+    let mut k = k;
+    for (ri, row) in rows.iter().enumerate() {
+        let chars: usize = row.iter().map(|(_, t)| t.chars().count()).sum();
+        if k <= chars {
+            let cell: usize = row
+                .iter()
+                .flat_map(|(_, t)| t.chars())
+                .take(k)
+                .map(|c| c.width().unwrap_or(0))
+                .sum();
+            return Some((ri, cell));
+        }
+        k -= chars;
+    }
+    rows.last().map(|r| {
+        use unicode_width::UnicodeWidthStr;
+        (rows.len() - 1, r.iter().map(|(_, t)| t.width()).sum())
+    })
 }
 
 /// The visual rows and metadata of one logical line: its wrapped code rows,
@@ -442,13 +457,9 @@ fn build_line_rows(
     li: usize,
     dl: &DiffLine,
 ) -> (Vec<VisualRow>, DiffMeta) {
-    use unicode_width::UnicodeWidthStr;
     let nw = ctx.num_width;
     let gw = nw + 3;
     let avail = (width as usize).saturating_sub(gw);
-    let hook = "\u{21B3}"; // ↳
-    let note_pre = gw + hook.width() + 1;
-    let note_avail = (width as usize).saturating_sub(note_pre).max(1);
 
     let target = line_target(ctx.file, dl);
     let saved = target
@@ -456,18 +467,17 @@ fn build_line_rows(
         .map(|a| a.text.clone());
     // While the inline editor is open on this line, it replaces the
     // saved note and renders in place with a caret.
-    let editing = match (ctx.editor, target) {
+    let ed_here = match (ctx.editor, target) {
         (Some(ed), Some((file, line, kind))) => {
-            ed.line != 0 && ed.file == file && ed.line == line && ed.kind == kind
+            (ed.line != 0 && ed.file == file && ed.line == line && ed.kind == kind).then_some(ed)
         }
-        _ => false,
+        _ => None,
     };
-    let ann: Option<String> = if editing {
-        ctx.editor.map(|ed| ed.text.clone())
+    let ann: Option<String> = if let Some(ed) = ed_here {
+        Some(ed.text.clone())
     } else {
         saved
     };
-    let has_ann = ann.is_some();
     let (line_bg, gut_bg) = match dl.kind {
         LineKind::Added => (Some(ctx.pal.added_bg), Some(ctx.pal.added_gut)),
         LineKind::Removed => (Some(ctx.pal.removed_bg), Some(ctx.pal.removed_gut)),
@@ -505,23 +515,19 @@ fn build_line_rows(
             first: r == 0,
             note: false,
             file: false,
-            caret: false,
+            caret: None,
             spans: row,
         })
         .collect();
     if let Some(text) = &ann {
-        let nrows = wrap_spans(vec![(ctx.pal.note, text.clone())], note_avail);
-        let n = nrows.len();
-        for (r, row) in nrows.into_iter().enumerate() {
-            line_rows.push(VisualRow {
-                line: li,
-                first: r == 0,
-                note: true,
-                file: false,
-                caret: editing && r + 1 == n,
-                spans: row,
-            });
-        }
+        line_rows.extend(note_card_rows(
+            ctx,
+            width,
+            text,
+            ed_here.map(|ed| ed.caret),
+            false,
+            li,
+        ));
     }
     let meta = DiffMeta {
         line_bg,
@@ -533,7 +539,6 @@ fn build_line_rows(
         },
         num_s,
         num_color,
-        thread: has_ann,
         dim: dl.kind == LineKind::Removed,
     };
     (line_rows, meta)
@@ -557,7 +562,6 @@ pub(super) struct DiffMeta {
     pub(super) sel: Color,
     pub(super) num_s: String,
     pub(super) num_color: Color,
-    pub(super) thread: bool,
     pub(super) dim: bool,
 }
 
@@ -575,14 +579,22 @@ pub(super) struct DiffKey {
     editor: Option<EditorRef>,
 }
 
-/// The open editor's target: a line note's logical line, or the file note.
+/// The open editor: its target, text and caret. The text and caret ride in
+/// the key so any same-target change (typing, a caret move) re-renders.
 #[derive(PartialEq)]
 enum EditorRef {
-    Line { li: usize, text: String },
-    File { text: String },
+    Line {
+        li: usize,
+        text: String,
+        caret: usize,
+    },
+    File {
+        text: String,
+        caret: usize,
+    },
 }
 
-/// What a text-only editor change touches: the logical line whose rows are
+/// What a same-target editor change touches: the logical line whose rows are
 /// rebuilt, or the file-note block.
 enum EditorChange {
     Line(usize),
@@ -590,10 +602,10 @@ enum EditorChange {
 }
 
 /// Expanded-rows cache: holds the last key and its rows, so cursor moves
-/// reuse them instead of re-wrapping the whole file. A change confined to
-/// the editor's text rebuilds only the touched block — that logical line's
-/// rows, or the file-note rows — and splices it in: the per-keystroke path
-/// while typing a note.
+/// reuse them instead of re-wrapping the whole file. A same-target editor
+/// change (typing, a caret move) rebuilds only the touched block — that
+/// logical line's rows, or the file-note rows — and splices it in: the
+/// per-keystroke path while typing a note.
 #[derive(Default)]
 pub(super) struct DiffCache {
     key: Option<DiffKey>,
@@ -606,10 +618,10 @@ impl DiffCache {
         Self::default()
     }
 
-    /// The rows for `key`. An identical key reuses the cache; a change
-    /// confined to the editor's text rebuilds only the touched block
-    /// (`build_line` for a line, `build_file` for the file note) and splices
-    /// it in; anything else rebuilds through `build_all`.
+    /// The rows for `key`. An identical key reuses the cache; a same-target
+    /// editor change rebuilds only the touched block (`build_line` for a
+    /// line, `build_file` for the file note) and splices it in; anything
+    /// else rebuilds through `build_all`.
     pub(super) fn rows(
         &mut self,
         key: DiffKey,
@@ -662,10 +674,10 @@ impl DiffCache {
         (&self.rows, &self.meta)
     }
 
-    /// What a text-only editor change touches: the key matches the cached one
-    /// everywhere except the editor text, on the same target. `None` for
-    /// every other change — note presence, layout, or snapshot state moved,
-    /// so a full rebuild is required.
+    /// What a same-target editor change touches: the key matches the cached
+    /// one everywhere except the editor (text or caret moved), on the same
+    /// target. `None` for every other change — note presence, layout, or
+    /// snapshot state moved, so a full rebuild is required.
     fn editor_change(&self, key: &DiffKey) -> Option<EditorChange> {
         let old = self.key.as_ref()?;
         if old.file != key.file
@@ -693,14 +705,15 @@ impl DiffCache {
 
 /// A visual diff row: one wrapped row of a logical line, of its note, or of
 /// the file-level note (`file`; `line` is then `usize::MAX`, never a `meta`
-/// index).
+/// index). `caret` is the terminal cursor's cell column on the live editor
+/// row, `None` everywhere else.
 #[derive(PartialEq, Debug)]
 pub(super) struct VisualRow {
     pub(super) line: usize,
     pub(super) first: bool,
     pub(super) note: bool,
     pub(super) file: bool,
-    pub(super) caret: bool,
+    pub(super) caret: Option<usize>,
     pub(super) spans: Vec<(Color, String)>,
 }
 
@@ -715,7 +728,7 @@ mod tests {
             first: true,
             note: false,
             file: false,
-            caret: false,
+            caret: None,
             spans: Vec::new(),
         }
     }
@@ -726,7 +739,7 @@ mod tests {
             first: true,
             note: true,
             file: false,
-            caret: false,
+            caret: None,
             spans: Vec::new(),
         }
     }
@@ -737,7 +750,7 @@ mod tests {
             first: true,
             note: true,
             file: true,
-            caret: false,
+            caret: None,
             spans: Vec::new(),
         }
     }
@@ -749,7 +762,6 @@ mod tests {
             sel: Color::Reset,
             num_s: String::new(),
             num_color: Color::Reset,
-            thread: false,
             dim: false,
         }
     }
@@ -770,11 +782,15 @@ mod tests {
         key(Some(EditorRef::Line {
             li,
             text: text.into(),
+            caret: text.chars().count(),
         }))
     }
 
     fn file_key(text: &str) -> DiffKey {
-        key(Some(EditorRef::File { text: text.into() }))
+        key(Some(EditorRef::File {
+            text: text.into(),
+            caret: text.chars().count(),
+        }))
     }
 
     #[test]

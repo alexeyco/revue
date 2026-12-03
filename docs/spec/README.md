@@ -10,7 +10,7 @@ If a scenario and the implementation disagree, the implementation is wrong.
 2. [Modes and filters](02-modes.md) — changed/all, untracked, annotated-only, hide-reviewed.
 3. [File tree](03-file-tree.md) — hierarchy, navigation, selection cursor, width.
 4. [Diff view](04-diff-view.md) — line numbers, color-only marking, syntax, wrap, scrolling.
-5. [Annotations](05-annotations.md) — line/file notes, in-place editor, thread, list.
+5. [Annotations](05-annotations.md) — line/file note cards, in-place editor, list.
 6. [Reviewed](06-reviewed.md) — mark and advance, review-complete prompt.
 7. [Statusline and help](07-statusline.md) — mode, indicators, counts, cheat sheet.
 8. [Leaving and delivery](08-delivery.md) — exit keys, wrapper delivery.

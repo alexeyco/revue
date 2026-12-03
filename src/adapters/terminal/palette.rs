@@ -35,6 +35,8 @@ pub struct Palette {
     pub num_removed: Color,
     pub num_context: Color,
     pub note: Color,
+    pub note_bg: Color,
+    pub note_gut: Color,
 }
 
 pub fn palette(scheme: Scheme) -> Palette {
@@ -60,6 +62,8 @@ pub fn palette(scheme: Scheme) -> Palette {
             num_removed: Color::Rgb(134, 89, 85),
             num_context: Color::Rgb(88, 94, 102),
             note: Color::Rgb(227, 179, 65),
+            note_bg: Color::Rgb(42, 34, 12),
+            note_gut: Color::Rgb(84, 67, 23),
         },
         // Light pastels.
         Scheme::Light => Palette {
@@ -82,6 +86,8 @@ pub fn palette(scheme: Scheme) -> Palette {
             num_removed: Color::Rgb(172, 120, 114),
             num_context: Color::Rgb(148, 153, 159),
             note: Color::Rgb(164, 126, 0),
+            note_bg: Color::Rgb(240, 233, 212),
+            note_gut: Color::Rgb(218, 207, 170),
         },
     }
 }

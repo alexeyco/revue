@@ -29,7 +29,7 @@ Exact values binding every requirement. The scenario specs in [spec/](spec/) ref
 
 ## Annotations and delivery
 
-- Annotations are single-line text; re-annotating replaces; an emptied editor removes.
+- Annotations are text that may span lines (`shift+enter` or `ctrl+j` breaks a line); re-annotating replaces; an emptied editor removes.
 - No persistence: annotations and reviewed marks live in memory and end with the review.
 - Delivered context is exactly the annotated line(s) from the snapshot, no surrounding lines.
 - Message ordering: files alphabetical by Unicode code point, annotations ascending by line, file-level first.
