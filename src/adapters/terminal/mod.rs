@@ -910,6 +910,133 @@ mod tests {
     }
 
     #[test]
+    fn file_note_renders_above_the_first_line() {
+        for scheme in [Scheme::Dark, Scheme::Light] {
+            let mut tui = tui_with_note(scheme);
+            tui.session.annotate_file("a.txt", "whole file note");
+            let pal = palette(scheme);
+            let mut terminal = Terminal::new(TestBackend::new(40, 10)).unwrap();
+            terminal.draw(|f| tui.draw(f)).unwrap();
+            let buf = terminal.backend().buffer();
+            // Row 0 is the file note: a note-color thread at column 0, a
+            // transparent gutter, the file icon, then the italic text.
+            assert_eq!(buf[(0, 0)].bg, pal.note);
+            assert_eq!(buf[(1, 0)].bg, Color::Reset);
+            assert_eq!(buf[(6, 0)].symbol(), "▪");
+            assert_eq!(buf[(6, 0)].fg, pal.note);
+            assert_eq!(buf[(8, 0)].fg, pal.note);
+            let text: String = (0..40).map(|x| buf[(x, 0)].symbol()).collect();
+            assert!(text.contains("whole file note"));
+            // The code starts below the note row.
+            let row1: String = (0..40).map(|x| buf[(x, 1)].symbol()).collect();
+            assert!(row1.contains("alpha"));
+        }
+    }
+
+    #[test]
+    fn shift_a_edits_the_file_note_in_place() {
+        let mut tui = tui_with_note(Scheme::Light);
+        tui.session.annotate_file("a.txt", "file note");
+        let key = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        // From the tree: A focuses the diff and opens the in-place editor,
+        // prefilled with the saved note.
+        tui.show_tree = true;
+        tui.pane = Pane::Tree;
+        tui.on_key(key('A'));
+        assert_eq!(tui.pane, Pane::Diff);
+        assert!(tui.editor.as_ref().unwrap().is_file_level());
+        assert_eq!(tui.editor.as_ref().unwrap().text, "file note");
+        // Typing shows the live text in the note row, not the statusline.
+        tui.on_key(key('!'));
+        let mut terminal = Terminal::new(TestBackend::new(60, 10)).unwrap();
+        terminal.draw(|f| tui.draw(f)).unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("file note!"));
+        assert!(!text.contains("> file note!"));
+        // Enter saves.
+        tui.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(
+            tui.session
+                .annotations()
+                .get("a.txt", 0, Kind::File)
+                .unwrap()
+                .text,
+            "file note!"
+        );
+    }
+
+    #[test]
+    fn shift_d_deletes_the_file_note() {
+        let mut tui = tui_with_note(Scheme::Light);
+        tui.session.annotate_file("a.txt", "file note");
+        tui.show_tree = true;
+        tui.pane = Pane::Tree;
+        tui.on_key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::NONE));
+        assert_eq!(tui.pane, Pane::Diff);
+        assert!(
+            tui.session
+                .annotations()
+                .get("a.txt", 0, Kind::File)
+                .is_none()
+        );
+        // The line note on line 2 survives.
+        assert!(
+            tui.session
+                .annotations()
+                .get("a.txt", 2, Kind::Added)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn shift_d_without_a_file_note_is_a_noop() {
+        let mut tui = tui_with_note(Scheme::Light);
+        tui.pane = Pane::Tree;
+        tui.on_key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::NONE));
+        assert!(
+            tui.session
+                .annotations()
+                .get("a.txt", 0, Kind::File)
+                .is_none()
+        );
+        assert!(
+            tui.session
+                .annotations()
+                .get("a.txt", 2, Kind::Added)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn file_note_renders_above_the_empty_diff_placeholder() {
+        // An untracked file over the read cap: no lines, but the file note
+        // still shows, above the placeholder.
+        let mut git = MockGitPort::new();
+        git.expect_root().returning(|| Ok("/repo".into()));
+        git.expect_changed_diff().returning(|| Ok(String::new()));
+        git.expect_untracked()
+            .returning(|| Ok(vec!["big.txt".into()]));
+        git.expect_read_file().returning(|_| Ok(None));
+        let mut session = Session::open(Box::new(git)).unwrap();
+        session.annotate_file("big.txt", "about the whole file");
+        let mut syntax = MockSyntaxPort::new();
+        syntax.expect_highlight().returning(|_, _| vec![]);
+        let mut tui = Tui::new(
+            session,
+            IconSet::Unicode,
+            Box::new(syntax),
+            Box::new(passthrough_layout()),
+            Scheme::Light,
+        );
+        tui.show_tree = false;
+        let mut terminal = Terminal::new(TestBackend::new(40, 10)).unwrap();
+        terminal.draw(|f| tui.draw(f)).unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("about the whole file"));
+        assert!(text.contains("No changes in this mode"));
+    }
+
+    #[test]
     fn d_deletes_the_note_at_the_cursor() {
         let mut tui = tui_with_note(Scheme::Light);
         tui.pane = Pane::Diff;
@@ -1131,6 +1258,7 @@ mod tests {
             file: Some("a.txt"),
             session: &session,
             pal: &pal,
+            icons: IconSet::Unicode,
             num_width: 3,
             wrap: true,
             highlighted: &[],
@@ -1150,6 +1278,7 @@ mod tests {
             file: Some("a.txt"),
             session: &session,
             pal: &pal,
+            icons: IconSet::Unicode,
             num_width: 3,
             wrap: true,
             highlighted: &[],

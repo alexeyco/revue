@@ -18,8 +18,8 @@ The TUI SHALL attach a note to any diff line — added, removed, or context.
 
 #### From either pane
 
-- **WHEN** `a` or `d` is pressed while the tree pane holds focus
-- **THEN** the diff pane takes focus first and the action lands on the selected file's diff-cursor line — never a silent no-op
+- **WHEN** `a`, `A`, `d` or `D` is pressed while the tree pane holds focus
+- **THEN** the diff pane takes focus first and the action runs — never a silent no-op
 
 #### In-place editor
 
@@ -64,13 +64,25 @@ The TUI SHALL expand a note to its hunk range when the text contains the whole w
 
 ### File annotation
 
-The TUI SHALL attach a file-level note with `A`.
+The TUI SHALL attach a file-level note with `A` and show it as note rows at the top of the diff.
 
 #### File note
 
 - **WHEN** `A` is pressed and the editor is submitted
 - **THEN** the note is stored for the whole file, delivered as `## path (file-level)`
-- **AND** the editor uses the statusline prompt
+- **AND** the editor opens in place, in the note's rows at the top of the diff, like a line note
+
+#### File note appearance
+
+- **WHEN** the selected file has a file-level note
+- **THEN** its rows render above the first line — above the empty-diff placeholder when the file has no lines — with a thread in the note color in the gutter column, the file-type icon in the note color leading the first row, italic text, always word-wrapped
+- **AND** the cursor never rests on them
+
+#### Delete file note
+
+- **WHEN** `D` is pressed and the selected file has a file-level note
+- **THEN** the note is removed and the rows rebuild immediately
+- **AND** without a note nothing happens; an emptied editor removes it too, like a line note
 
 ### Delete
 

@@ -12,7 +12,7 @@ Terms used across the revue documentation.
 - **Explorer (tree)** — the left pane listing files hierarchically.
 - **Glue** — the Lua script (`lua/revue.lua`) that validates the agent and opens the review tab.
 - **Gutter** — the left column of the diff pane holding the thread marker and the line number.
-- **Hook** — the `↳` glyph leading from an annotated line into its note.
+- **Hook** — the `↳` glyph leading from an annotated line into its note; a file note leads with the file-type icon instead.
 - **Hunk** — a contiguous run of changes in a diff; an annotation containing the word "hunk" expands to its range.
 - **Origin** — the Rex block the review was opened from; the delivery target, fixed for the tab's lifetime.
 - **Review** — one open review tab: a snapshot plus its annotations and reviewed marks, all in memory.

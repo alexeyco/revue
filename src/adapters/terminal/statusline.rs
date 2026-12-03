@@ -57,13 +57,12 @@ impl Tui {
                 format!(" {} — R retry", err),
                 Style::default().fg(self.pal.red),
             ))
-        } else if let Some(ed) = &self.editor {
-            let text = if ed.is_file_level() {
-                format!(" > {}_", ed.text)
-            } else {
-                " Enter save · Esc cancel".to_string()
-            };
-            Some(Span::styled(text, Style::default().fg(self.pal.yellow)))
+        } else if self.editor.is_some() {
+            // Both editors render in place in the diff pane; one hint fits.
+            Some(Span::styled(
+                " Enter save · Esc cancel",
+                Style::default().fg(self.pal.yellow),
+            ))
         } else {
             None
         };

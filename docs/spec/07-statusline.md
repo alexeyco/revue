@@ -54,7 +54,7 @@ The TUI SHALL show only `? help` as the key hint and open a cheat sheet on `?`.
 
 - **WHEN** nothing else needs the hint slot
 - **THEN** the explorer segment shows `? help`
-- **AND** while editing a line note it shows Enter save · Esc cancel, while editing a file note the text being typed, and on error the red `R retry`
+- **AND** while editing a note (line or file) it shows Enter save · Esc cancel, and on error the red `R retry`
 
 #### Cheat sheet
 

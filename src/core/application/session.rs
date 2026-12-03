@@ -270,8 +270,8 @@ impl Session {
         });
     }
 
-    pub fn delete(&mut self, file: &str, line: usize, kind: Kind) {
-        self.annotations.remove(file, line, kind);
+    pub fn delete(&mut self, file: &str, line: usize, kind: Kind) -> bool {
+        self.annotations.remove(file, line, kind)
     }
 
     pub fn mark_reviewed(&mut self, file: &str) {

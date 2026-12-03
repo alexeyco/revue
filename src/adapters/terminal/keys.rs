@@ -148,6 +148,7 @@ impl Tui {
             KeyCode::Char('a') => self.open_line_editor(),
             KeyCode::Char('A') => self.open_file_editor(),
             KeyCode::Char('d') => self.delete_at_cursor(),
+            KeyCode::Char('D') => self.delete_file_note(),
             KeyCode::Char(' ') => {
                 if let Some(file) = self.tree.selected().map(|s| s.to_string()) {
                     if self.session.is_reviewed(&file) {
@@ -266,7 +267,10 @@ impl Tui {
         }
     }
 
+    /// Open the file-level note editor. The note edits in place in the diff
+    /// pane, so focus it like `a` — the editor must be visible.
     fn open_file_editor(&mut self) {
+        self.pane = Pane::Diff;
         if let Some(file) = self.tree.selected() {
             let prefill = self
                 .session
@@ -284,6 +288,18 @@ impl Tui {
         self.pane = Pane::Diff;
         if let Some((file, line, kind)) = self.cursor_target() {
             self.session.delete(&file, line, kind);
+            self.rebuild_tree();
+        }
+    }
+
+    /// `D`: remove the selected file's file-level note (a no-op without
+    /// one). Focuses the diff so the removal is visible, like the other
+    /// note keys.
+    fn delete_file_note(&mut self) {
+        self.pane = Pane::Diff;
+        if let Some(file) = self.tree.selected().map(|s| s.to_string())
+            && self.session.delete(&file, 0, Kind::File)
+        {
             self.rebuild_tree();
         }
     }

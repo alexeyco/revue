@@ -8,6 +8,7 @@ use ratatui::widgets::Paragraph;
 use crate::core::application::session::Session;
 use crate::core::domain::annotation::Kind;
 use crate::core::domain::diff::{DiffLine, LineKind};
+use crate::core::domain::icons::IconSet;
 use crate::core::domain::syntax::Role;
 
 use super::Pane;
@@ -31,14 +32,22 @@ impl Tui {
     }
 
     /// Cache key for the expanded diff rows (content, layout, notes, editor).
-    /// The editor enters as its target's logical line index plus text, so a
-    /// pure text change reads as "same line, new text" — the splice case.
+    /// The editor enters as its target plus text — a line's logical index or
+    /// the file note — so a pure text change reads as "same target, new
+    /// text": the splice case.
     fn diff_key(&self, width: u16) -> DiffKey {
         let file = self.selected_file().unwrap_or("").to_string();
         let editor = match self.editor.as_ref() {
-            Some(ed) if ed.line != 0 && ed.file == file => self
-                .line_index_of(&ed.file, ed.line, ed.kind)
-                .map(|li| (li, ed.text.clone())),
+            Some(ed) if ed.file == file && ed.is_file_level() => Some(EditorRef::File {
+                text: ed.text.clone(),
+            }),
+            Some(ed) if ed.file == file => {
+                self.line_index_of(&ed.file, ed.line, ed.kind)
+                    .map(|li| EditorRef::Line {
+                        li,
+                        text: ed.text.clone(),
+                    })
+            }
             _ => None,
         };
         DiffKey {
@@ -52,12 +61,33 @@ impl Tui {
         }
     }
 
+    /// The selected file carries a file-level note, or its editor is open:
+    /// file-note rows exist — even for a file with no lines.
+    fn has_file_note(&self) -> bool {
+        let Some(file) = self.selected_file() else {
+            return false;
+        };
+        if let Some(ed) = &self.editor
+            && ed.is_file_level()
+            && ed.file == file
+        {
+            return true;
+        }
+        self.session
+            .annotations()
+            .get(file, 0, Kind::File)
+            .is_some()
+    }
+
     pub(super) fn draw_diff(&mut self, f: &mut ratatui::Frame, area: Rect) {
         use unicode_width::UnicodeWidthStr;
         let focused = self.pane == Pane::Diff;
         let inner = area;
 
-        if self.diff_lines().next().is_none() {
+        // A file with no lines still shows its file-level note rows; only a
+        // file with neither goes straight to the placeholder.
+        let empty = self.diff_lines().next().is_none();
+        if empty && !self.has_file_note() {
             if self.done_reviewing() {
                 self.draw_centered_prompt(
                     f,
@@ -76,6 +106,11 @@ impl Tui {
         let gw = nw + 3; // left thread + number + visual pad + separator
         // Notes hang off the code text's left edge via a hook-arrow glyph.
         let hook = "\u{21B3}"; // ↳
+        // The file-level note leads its rows with the file-type icon.
+        let file_icon = self
+            .selected_file()
+            .map(|p| self.icons.file(p))
+            .unwrap_or("");
         // Rebuild the expanded rows only when content/layout/notes change;
         // cursor moves reuse the cache so scrolling large files stays cheap.
         let key = self.diff_key(inner.width);
@@ -83,6 +118,7 @@ impl Tui {
             file: self.tree.selected(),
             session: &self.session,
             pal: &self.pal,
+            icons: self.icons,
             num_width: nw,
             wrap: self.wrap,
             highlighted: &self.highlighted,
@@ -92,6 +128,7 @@ impl Tui {
             key,
             || build_diff_rows(&ctx, inner.width),
             |li| build_line_by_index(&ctx, inner.width, li),
+            || file_note_rows(&ctx, inner.width),
         );
         // Copies so the render loop below never borrows `self` while the
         // cached rows are alive.
@@ -120,9 +157,58 @@ impl Tui {
                 line: li,
                 first,
                 note,
+                file: file_row,
                 caret: ed_caret,
                 spans: content,
             } = vr;
+            if *note && *file_row {
+                // A file-level note row: no code row to mirror, so only the
+                // thread column carries a tint (the note color) while the
+                // number, pad and separator columns stay transparent; the
+                // file-type icon in the note color leads the first row where
+                // a line note carries its hook.
+                // Rex drops a truecolor background when the SGR also resets
+                // the foreground (39;48;2;...), so the thread span carries an
+                // explicit foreground.
+                let shade = |s: Style, b: Option<Color>| match b {
+                    Some(b) => {
+                        let s = s.bg(b);
+                        match s.fg {
+                            None | Some(Color::Reset) => s.fg(pal.gray),
+                            _ => s,
+                        }
+                    }
+                    None => s,
+                };
+                let mut spans = Vec::new();
+                let mut w = gw;
+                spans.push(Span::styled(" ", shade(Style::default(), Some(pal.note))));
+                spans.push(Span::styled(" ".repeat(nw), Style::default()));
+                spans.push(Span::styled(" ", Style::default()));
+                spans.push(Span::styled(" ", Style::default()));
+                let pad = file_icon.width() + 1;
+                if *first {
+                    spans.push(Span::styled(file_icon, Style::default().fg(pal.note)));
+                    spans.push(Span::styled(" ", Style::default()));
+                } else {
+                    spans.push(Span::styled(" ".repeat(pad), Style::default()));
+                }
+                w += pad;
+                for (c, t) in content {
+                    w += t.width();
+                    spans.push(Span::styled(
+                        t.as_str(),
+                        Style::default().fg(*c).add_modifier(Modifier::ITALIC),
+                    ));
+                }
+                if *ed_caret {
+                    // The terminal's own cursor marks the input position.
+                    let x = inner.x + (w as u16).min(inner.width.saturating_sub(1));
+                    caret_pos = Some((x, inner.y + row_idx as u16));
+                }
+                out.push(Line::from(spans));
+                continue;
+            }
             let m = &meta[*li];
             if *note {
                 // The note row mirrors the code row: number columns keep the
@@ -246,6 +332,19 @@ impl Tui {
             out.push(Line::from(spans));
         }
         f.render_widget(Paragraph::new(out), inner);
+        if empty {
+            // The file has no lines: the placeholder sits under the note rows.
+            let rendered = (start + height).min(total) - start;
+            let below = Rect {
+                x: inner.x,
+                y: inner.y + rendered as u16,
+                width: inner.width,
+                height: inner.height.saturating_sub(rendered as u16),
+            };
+            if below.height > 0 {
+                f.render_widget(Paragraph::new("No changes in this mode"), below);
+            }
+        }
         if let Some(pos) = caret_pos {
             f.set_cursor_position(pos);
         }
@@ -258,6 +357,7 @@ pub(super) struct RowsCtx<'a> {
     pub(super) file: Option<&'a str>,
     pub(super) session: &'a Session,
     pub(super) pal: &'a Palette,
+    pub(super) icons: IconSet,
     pub(super) num_width: usize,
     pub(super) wrap: bool,
     pub(super) highlighted: &'a [Vec<(Role, String)>],
@@ -265,11 +365,12 @@ pub(super) struct RowsCtx<'a> {
 }
 
 /// Expand logical lines into visual rows (wrap), tagging each with its
-/// logical line so scrolling and the cursor operate in visual rows. Note rows
-/// follow their annotated line; while the inline editor is open on a line, its
-/// text replaces the saved note and carries the caret.
+/// logical line so scrolling and the cursor operate in visual rows. The
+/// file-level note's rows come first, above the first line; note rows follow
+/// their annotated line; while the inline editor is open on a line, its text
+/// replaces the saved note and carries the caret.
 pub(super) fn build_diff_rows(ctx: &RowsCtx, width: u16) -> (Vec<VisualRow>, Vec<DiffMeta>) {
-    let mut vrows: Vec<VisualRow> = Vec::new();
+    let mut vrows: Vec<VisualRow> = file_note_rows(ctx, width);
     let mut meta: Vec<DiffMeta> = Vec::new();
     if let Some(f) = ctx.file.and_then(|p| ctx.session.file(p)) {
         for (li, dl) in f.lines().enumerate() {
@@ -279,6 +380,47 @@ pub(super) fn build_diff_rows(ctx: &RowsCtx, width: u16) -> (Vec<VisualRow>, Vec
         }
     }
     (vrows, meta)
+}
+
+/// The file-level note rows, above the first line. While the file editor is
+/// open on this file, its text replaces the saved note and carries the caret.
+fn file_note_rows(ctx: &RowsCtx, width: u16) -> Vec<VisualRow> {
+    use unicode_width::UnicodeWidthStr;
+    let Some(file) = ctx.file else {
+        return Vec::new();
+    };
+    let editing = match ctx.editor {
+        Some(ed) => ed.is_file_level() && ed.file == file,
+        None => false,
+    };
+    let text: Option<String> = if editing {
+        ctx.editor.map(|ed| ed.text.clone())
+    } else {
+        ctx.session
+            .annotations()
+            .get(file, 0, Kind::File)
+            .map(|a| a.text.clone())
+    };
+    let Some(text) = text else {
+        return Vec::new();
+    };
+    let icon = ctx.icons.file(file);
+    let note_pre = ctx.num_width + 3 + icon.width() + 1;
+    let note_avail = (width as usize).saturating_sub(note_pre).max(1);
+    let rows = wrap_spans(vec![(ctx.pal.note, text)], note_avail);
+    let n = rows.len();
+    rows.into_iter()
+        .enumerate()
+        .map(|(r, row)| VisualRow {
+            // Not a logical line: `usize::MAX` can never index `meta`.
+            line: usize::MAX,
+            first: r == 0,
+            note: true,
+            file: true,
+            caret: editing && r + 1 == n,
+            spans: row,
+        })
+        .collect()
 }
 
 /// The visual rows and metadata of one logical line: its wrapped code rows,
@@ -362,6 +504,7 @@ fn build_line_rows(
             line: li,
             first: r == 0,
             note: false,
+            file: false,
             caret: false,
             spans: row,
         })
@@ -374,6 +517,7 @@ fn build_line_rows(
                 line: li,
                 first: r == 0,
                 note: true,
+                file: false,
                 caret: editing && r + 1 == n,
                 spans: row,
             });
@@ -427,14 +571,29 @@ pub(super) struct DiffKey {
     width: u16,
     nw: usize,
     anns: u64,
-    /// The open line editor: its target's logical line index and text.
-    editor: Option<(usize, String)>,
+    /// The open editor: its target and text.
+    editor: Option<EditorRef>,
+}
+
+/// The open editor's target: a line note's logical line, or the file note.
+#[derive(PartialEq)]
+enum EditorRef {
+    Line { li: usize, text: String },
+    File { text: String },
+}
+
+/// What a text-only editor change touches: the logical line whose rows are
+/// rebuilt, or the file-note block.
+enum EditorChange {
+    Line(usize),
+    File,
 }
 
 /// Expanded-rows cache: holds the last key and its rows, so cursor moves
 /// reuse them instead of re-wrapping the whole file. A change confined to
-/// the editor's text rebuilds only that logical line's rows and splices
-/// them in — the per-keystroke path while typing a note.
+/// the editor's text rebuilds only the touched block — that logical line's
+/// rows, or the file-note rows — and splices it in: the per-keystroke path
+/// while typing a note.
 #[derive(Default)]
 pub(super) struct DiffCache {
     key: Option<DiffKey>,
@@ -448,35 +607,53 @@ impl DiffCache {
     }
 
     /// The rows for `key`. An identical key reuses the cache; a change
-    /// confined to the editor's text rebuilds only that logical line's rows
-    /// through `build_line` and splices them in; anything else rebuilds
-    /// through `build_all`.
+    /// confined to the editor's text rebuilds only the touched block
+    /// (`build_line` for a line, `build_file` for the file note) and splices
+    /// it in; anything else rebuilds through `build_all`.
     pub(super) fn rows(
         &mut self,
         key: DiffKey,
         build_all: impl FnOnce() -> (Vec<VisualRow>, Vec<DiffMeta>),
         build_line: impl FnOnce(usize) -> Option<(Vec<VisualRow>, DiffMeta)>,
+        build_file: impl FnOnce() -> Vec<VisualRow>,
     ) -> (&[VisualRow], &[DiffMeta]) {
         if self.key.as_ref() == Some(&key) {
             return (&self.rows, &self.meta);
         }
-        if let Some(li) = self.editor_text_line(&key)
-            && li < self.meta.len()
-            && let Some(start) = self.rows.iter().position(|r| r.line == li)
-            && let Some((line_rows, m)) = build_line(li)
-        {
-            // Rows are ordered by logical line: cut the old block and stitch
-            // the rebuilt one in. Rows of other lines keep their identity and
-            // only shift position.
-            let block = start
-                + self.rows[start..]
-                    .iter()
-                    .position(|r| r.line != li)
-                    .unwrap_or(self.rows.len() - start);
-            self.rows.splice(start..block, line_rows);
-            self.meta[li] = m;
-            self.key = Some(key);
-            return (&self.rows, &self.meta);
+        match self.editor_change(&key) {
+            Some(EditorChange::File) => {
+                if let Some(start) = self.rows.iter().position(|r| r.file) {
+                    let end = start
+                        + self.rows[start..]
+                            .iter()
+                            .position(|r| !r.file)
+                            .unwrap_or(self.rows.len() - start);
+                    let file_rows = build_file();
+                    self.rows.splice(start..end, file_rows);
+                    self.key = Some(key);
+                    return (&self.rows, &self.meta);
+                }
+            }
+            Some(EditorChange::Line(li)) => {
+                if li < self.meta.len()
+                    && let Some(start) = self.rows.iter().position(|r| r.line == li)
+                    && let Some((line_rows, m)) = build_line(li)
+                {
+                    // Rows are ordered by logical line: cut the old block and
+                    // stitch the rebuilt one in. Rows of other lines keep
+                    // their identity and only shift position.
+                    let block = start
+                        + self.rows[start..]
+                            .iter()
+                            .position(|r| r.line != li)
+                            .unwrap_or(self.rows.len() - start);
+                    self.rows.splice(start..block, line_rows);
+                    self.meta[li] = m;
+                    self.key = Some(key);
+                    return (&self.rows, &self.meta);
+                }
+            }
+            None => {}
         }
         let (rows, meta) = build_all();
         self.rows = rows;
@@ -485,11 +662,11 @@ impl DiffCache {
         (&self.rows, &self.meta)
     }
 
-    /// The logical line whose rows a text-only editor change touches: the key
-    /// matches the cached one everywhere except the editor text, on the same
-    /// line. `None` for every other change — note presence, layout, or
-    /// snapshot state moved, so a full rebuild is required.
-    fn editor_text_line(&self, key: &DiffKey) -> Option<usize> {
+    /// What a text-only editor change touches: the key matches the cached one
+    /// everywhere except the editor text, on the same target. `None` for
+    /// every other change — note presence, layout, or snapshot state moved,
+    /// so a full rebuild is required.
+    fn editor_change(&self, key: &DiffKey) -> Option<EditorChange> {
         let old = self.key.as_ref()?;
         if old.file != key.file
             || old.version != key.version
@@ -501,18 +678,28 @@ impl DiffCache {
             return None;
         }
         match (old.editor.as_ref(), key.editor.as_ref()) {
-            (Some((li, _)), Some((next_li, _))) if li == next_li => Some(*li),
+            (Some(EditorRef::Line { li, .. }), Some(EditorRef::Line { li: next, .. }))
+                if li == next =>
+            {
+                Some(EditorChange::Line(*li))
+            }
+            (Some(EditorRef::File { .. }), Some(EditorRef::File { .. })) => {
+                Some(EditorChange::File)
+            }
             _ => None,
         }
     }
 }
 
-/// A visual diff row: one wrapped row of a logical line (or of its note).
+/// A visual diff row: one wrapped row of a logical line, of its note, or of
+/// the file-level note (`file`; `line` is then `usize::MAX`, never a `meta`
+/// index).
 #[derive(PartialEq, Debug)]
 pub(super) struct VisualRow {
     pub(super) line: usize,
     pub(super) first: bool,
     pub(super) note: bool,
+    pub(super) file: bool,
     pub(super) caret: bool,
     pub(super) spans: Vec<(Color, String)>,
 }
@@ -527,6 +714,7 @@ mod tests {
             line: li,
             first: true,
             note: false,
+            file: false,
             caret: false,
             spans: Vec::new(),
         }
@@ -537,6 +725,18 @@ mod tests {
             line: li,
             first: true,
             note: true,
+            file: false,
+            caret: false,
+            spans: Vec::new(),
+        }
+    }
+
+    fn file_row() -> VisualRow {
+        VisualRow {
+            line: usize::MAX,
+            first: true,
+            note: true,
+            file: true,
             caret: false,
             spans: Vec::new(),
         }
@@ -554,7 +754,7 @@ mod tests {
         }
     }
 
-    fn key(editor: Option<(usize, String)>) -> DiffKey {
+    fn key(editor: Option<EditorRef>) -> DiffKey {
         DiffKey {
             file: "a.rs".into(),
             version: 1,
@@ -564,6 +764,17 @@ mod tests {
             anns: 0,
             editor,
         }
+    }
+
+    fn line_key(li: usize, text: &str) -> DiffKey {
+        key(Some(EditorRef::Line {
+            li,
+            text: text.into(),
+        }))
+    }
+
+    fn file_key(text: &str) -> DiffKey {
+        key(Some(EditorRef::File { text: text.into() }))
     }
 
     #[test]
@@ -577,6 +788,7 @@ mod tests {
                 (vec![row(0)], vec![meta()])
             },
             |_| None,
+            Vec::new,
         );
         assert_eq!(builds, 1);
         assert_eq!(rows.len(), 1);
@@ -588,6 +800,7 @@ mod tests {
                 (Vec::new(), Vec::new())
             },
             |_| None,
+            Vec::new,
         );
         assert_eq!(builds, 1);
         assert_eq!(rows.len(), 1, "the cached rows are reused");
@@ -603,6 +816,7 @@ mod tests {
                 (Vec::new(), Vec::new())
             },
             |_| None,
+            Vec::new,
         );
         assert_eq!(builds, 2);
     }
@@ -614,7 +828,7 @@ mod tests {
         let mut spliced = 0;
         // Lines 0, 1, 2; the editor's note row sits under line 1.
         cache.rows(
-            key(Some((1, "x".into()))),
+            line_key(1, "x"),
             || {
                 full += 1;
                 (
@@ -623,11 +837,12 @@ mod tests {
                 )
             },
             |_| None,
+            Vec::new,
         );
         assert_eq!(full, 1);
         // Typing only changes the text: one line rebuilt, nothing else.
         let (rows, meta) = cache.rows(
-            key(Some((1, "xy".into()))),
+            line_key(1, "xy"),
             || {
                 full += 1;
                 panic!("a text-only change must not rebuild the whole file")
@@ -637,6 +852,7 @@ mod tests {
                 assert_eq!(li, 1);
                 Some((vec![note_row(1), note_row(1)], meta()))
             },
+            || panic!("the file builder must not run"),
         );
         assert_eq!(full, 1);
         assert_eq!(spliced, 1);
@@ -647,27 +863,76 @@ mod tests {
     }
 
     #[test]
+    fn file_editor_text_change_splices_the_file_block() {
+        let mut cache = DiffCache::new();
+        let mut full = 0;
+        // The file-note block sits above the code rows.
+        cache.rows(
+            file_key("x"),
+            || {
+                full += 1;
+                (vec![file_row(), row(0), row(1)], vec![meta(), meta()])
+            },
+            |_| None,
+            Vec::new,
+        );
+        assert_eq!(full, 1);
+        // Typing changes only the file-note text: the block is rebuilt and
+        // spliced, the code rows are not touched.
+        let (rows, meta) = cache.rows(
+            file_key("xy"),
+            || {
+                full += 1;
+                panic!("a text-only file-note change must not rebuild everything")
+            },
+            |_| panic!("the line builder must not run"),
+            || vec![file_row(), file_row()],
+        );
+        assert_eq!(full, 1);
+        let is_file: Vec<bool> = rows.iter().map(|r| r.file).collect();
+        assert_eq!(is_file, vec![true, true, false, false]);
+        assert_eq!(meta.len(), 2);
+    }
+
+    #[test]
     fn other_editor_changes_rebuild_everything() {
         let mut cache = DiffCache::new();
-        cache.rows(key(None), || (vec![row(0)], vec![meta()]), |_| None);
-        // Opening (None -> Some) and closing (Some -> None) change note
-        // presence; moving to another line changes the target. All rebuild.
+        cache.rows(
+            key(None),
+            || (vec![row(0)], vec![meta()]),
+            |_| None,
+            Vec::new,
+        );
+        // Opening (None -> Some), switching targets (line <-> line, line <->
+        // file), and closing (Some -> None) change note presence or the
+        // target. All rebuild.
         let mut full = 0;
         cache.rows(
-            key(Some((0, "x".into()))),
+            line_key(0, "x"),
             || {
                 full += 1;
                 (vec![row(0)], vec![meta()])
             },
             |_| None,
+            Vec::new,
         );
         cache.rows(
-            key(Some((1, "x".into()))),
+            line_key(1, "x"),
             || {
                 full += 1;
                 (vec![row(0)], vec![meta()])
             },
             |_| None,
+            Vec::new,
+        );
+        cache.rows(
+            file_key("x"),
+            || {
+                full += 1;
+                (vec![row(0)], vec![meta()])
+            },
+            |_| None,
+            Vec::new,
         );
         cache.rows(
             key(None),
@@ -676,8 +941,9 @@ mod tests {
                 (vec![row(0)], vec![meta()])
             },
             |_| None,
+            Vec::new,
         );
-        assert_eq!(full, 3);
+        assert_eq!(full, 4);
     }
 
     #[test]
@@ -685,36 +951,59 @@ mod tests {
         // The target line lies beyond the cached logical lines.
         let mut cache = DiffCache::new();
         cache.rows(
-            key(Some((5, "x".into()))),
+            line_key(5, "x"),
             || (vec![row(0), row(1)], vec![meta(), meta()]),
             |_| None,
+            Vec::new,
         );
         let mut full = 0;
         cache.rows(
-            key(Some((5, "y".into()))),
+            line_key(5, "y"),
             || {
                 full += 1;
                 (vec![row(0), row(1)], vec![meta(), meta()])
             },
             |_| panic!("out-of-bounds splice must not call the line builder"),
+            Vec::new,
         );
         assert_eq!(full, 1);
 
         // The single-line builder cannot resolve the line: full rebuild.
         let mut cache = DiffCache::new();
         cache.rows(
-            key(Some((1, "x".into()))),
+            line_key(1, "x"),
             || (vec![row(0), row(1)], vec![meta(), meta()]),
             |_| None,
+            Vec::new,
         );
         cache.rows(
-            key(Some((1, "y".into()))),
+            line_key(1, "y"),
             || {
                 full += 1;
                 (vec![row(0), row(1)], vec![meta(), meta()])
             },
             |_| None,
+            Vec::new,
         );
         assert_eq!(full, 2);
+
+        // The file-note block is missing from the cached rows: full rebuild.
+        let mut cache = DiffCache::new();
+        cache.rows(
+            file_key("x"),
+            || (vec![row(0)], vec![meta()]),
+            |_| None,
+            Vec::new,
+        );
+        cache.rows(
+            file_key("y"),
+            || {
+                full += 1;
+                (vec![row(0)], vec![meta()])
+            },
+            |_| None,
+            || panic!("no file block to splice"),
+        );
+        assert_eq!(full, 3);
     }
 }

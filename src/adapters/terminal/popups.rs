@@ -96,7 +96,7 @@ impl Tui {
                 "Annotations",
                 &[
                     ("a / A", "comment line / file"),
-                    ("d", "delete comment"),
+                    ("d / D", "delete line / file comment"),
                     ("@", "comment list"),
                     ("Space", "toggle reviewed; mark advances"),
                 ],
