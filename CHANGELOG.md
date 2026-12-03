@@ -12,7 +12,7 @@ First release: the revue plugin for Rex.
 
 - Hotkey `cmd+shift+r` opens a review tab on the focused agent's repository; the glue detects the agent (`opencode`/`claude`/`codex`) and focuses an existing review for the same origin.
 - Rust TUI with `Changed`/`All` modes, a hierarchical explorer, and a color-only diff (single right-aligned line number, no `+`/`-` signs) with a fast syntax lexer, word wrap, and hunk jumps (`[`/`]`); the tree scrolls to keep the cursor visible, and a clean branch shows a centered nothing-to-review prompt.
-- Line and file annotations with an in-place editor, a colored thread and `↳` hook linking note to line, hunk-range expansion, and a scrollable annotation list (`@`) that jumps to the annotated line.
+- Line and file annotations with an in-place editor, a colored thread and `↳` hook linking note to line, hunk-range expansion, and a scrollable annotation list (`@`) that jumps to the annotated line; `a` and `d` act from either pane, focusing the diff on the line they target.
 - Reviewed marking (`Space` toggles; marking advances to the next file), a hide-reviewed filter (`F`), and a centered review-complete prompt.
 - Transparent statusline with the mode, `F`/`f`/`w` toggle indicators, counts, and a sectioned `?` cheat sheet.
 - One-message delivery to the origin agent on close (`q` sends, `ctrl+c` discards).

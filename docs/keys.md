@@ -33,6 +33,8 @@ Every bound key. Cursor movement is arrows-only; out-of-scope features stay unbo
 | `@`     | annotation list popup             |
 | `Space` | toggle reviewed; marking advances |
 
+`a` and `d` work from either pane: from the tree they focus the diff and act on the cursor line.
+
 In the editor: `Enter` saves, `Esc` cancels, `Backspace` deletes a character.
 
 ## View and help

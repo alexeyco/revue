@@ -16,6 +16,11 @@ The TUI SHALL attach a note to any diff line — added, removed, or context.
 - **THEN** the note is stored for file + line + side
 - **AND** removed lines annotate the old-side number, others the new-side number
 
+#### From either pane
+
+- **WHEN** `a` or `d` is pressed while the tree pane holds focus
+- **THEN** the diff pane takes focus first and the action lands on the selected file's diff-cursor line — never a silent no-op
+
 #### In-place editor
 
 - **WHEN** the editor opens

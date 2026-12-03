@@ -919,6 +919,39 @@ mod tests {
     }
 
     #[test]
+    fn a_from_the_tree_focuses_the_diff_and_annotates() {
+        let mut tui = tui_with_note(Scheme::Light);
+        tui.show_tree = true;
+        tui.pane = Pane::Tree;
+        let key = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        tui.on_key(key('a'));
+        // The line editor opens on the selected file, never a silent no-op.
+        assert_eq!(tui.pane, Pane::Diff);
+        let ed = tui.editor.as_ref().unwrap();
+        assert!(!ed.is_file_level());
+        assert_eq!(ed.file, "a.txt");
+        tui.on_key(key('n'));
+        tui.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(
+            tui.session
+                .annotations()
+                .get("a.txt", 1, Kind::Added)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn d_from_the_tree_focuses_the_diff_and_deletes() {
+        let mut tui = tui_with_note(Scheme::Light);
+        tui.show_tree = true;
+        tui.pane = Pane::Tree;
+        tui.cursor = 1; // the annotated line, as Tab from the diff leaves it
+        tui.on_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+        assert_eq!(tui.pane, Pane::Diff);
+        assert!(tui.session.annotations().is_empty());
+    }
+
+    #[test]
     fn w_toggles_word_wrap() {
         let mut tui = tui_with_note(Scheme::Light);
         assert!(tui.wrap);

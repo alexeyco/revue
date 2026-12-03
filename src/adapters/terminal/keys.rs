@@ -250,10 +250,11 @@ impl Tui {
         Some((file, num, kind))
     }
 
+    /// Open the line editor at the diff cursor. Line-scoped keys act from
+    /// either pane: from the tree, focus the diff so the line being annotated
+    /// is on screen (and a silent no-op never hides behind the pane).
     pub(super) fn open_line_editor(&mut self) {
-        if self.pane != Pane::Diff {
-            return;
-        }
+        self.pane = Pane::Diff;
         if let Some((file, line, kind)) = self.cursor_target() {
             let prefill = self
                 .session
@@ -278,6 +279,9 @@ impl Tui {
     }
 
     fn delete_at_cursor(&mut self) {
+        // Same rule as `a`: act on the diff-cursor line from either pane,
+        // focusing the diff so the deletion is not blind.
+        self.pane = Pane::Diff;
         if let Some((file, line, kind)) = self.cursor_target() {
             self.session.delete(&file, line, kind);
             self.rebuild_tree();
