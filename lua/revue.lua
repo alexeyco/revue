@@ -148,10 +148,20 @@ local function run(ctx, args)
   })
 end
 
-rex.action {
-  name = "revue",
-  title = "Revue: review in a tab",
-  run = run,
-}
+local M = {}
 
-rex.bind("cmd+shift+r", "revue")
+function M.setup()
+  rex.action {
+    name = "revue",
+    title = "Revue: review in a tab",
+    run = run,
+  }
+
+  rex.bind("cmd+shift+r", "revue")
+end
+
+if ... == nil then
+  M.setup()
+end
+
+return M
