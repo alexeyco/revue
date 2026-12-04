@@ -19,6 +19,7 @@ The TUI SHALL resolve a character that is unbound as typed to the command charac
 
 - **WHEN** the typed character is itself a bound command (e.g. `?`, which the Russian layout places on another physical key)
 - **THEN** it dispatches directly, without layout resolution
+- **AND** it runs only once, even if layout resolution would produce another command
 
 #### Control keys
 

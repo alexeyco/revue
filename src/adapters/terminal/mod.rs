@@ -615,10 +615,10 @@ mod tests {
                 s.contains("a.txt")
             })
             .expect("a.txt row");
-        let row: String = (0..30).map(|x| buf[(x, row_y)].symbol()).collect();
-        // Count sits one column short of the right edge (arrow column).
-        let one = row.rfind('1').expect("annotation count");
-        assert!(one >= 27, "count at {one}, expected near the right edge");
+        // The arrow and its trailing space occupy the last two columns.
+        assert_eq!(buf[(27, row_y)].symbol(), "1");
+        assert_eq!(buf[(28, row_y)].symbol(), tui.icons.arrow_right());
+        assert_eq!(buf[(29, row_y)].symbol(), " ");
     }
 
     #[test]
@@ -871,6 +871,18 @@ mod tests {
         let mut tui = tui_with_note_layout(Scheme::Light, Box::new(layout));
         tui.on_key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
         assert!(tui.popup == Popup::Help);
+    }
+
+    #[test]
+    fn bound_commands_do_not_dispatch_a_second_layout_command() {
+        let mut layout = MockLayoutPort::new();
+        layout
+            .expect_command_char()
+            .returning(|c| (c == 'f').then_some('w'));
+        let mut tui = tui_with_note_layout(Scheme::Light, Box::new(layout));
+        let wrap = tui.wrap;
+        tui.on_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE));
+        assert_eq!(tui.wrap, wrap);
     }
 
     #[test]

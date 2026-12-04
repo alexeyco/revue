@@ -14,10 +14,45 @@ impl Tui {
     /// retries on the physical key's US command character, so the keymap works
     /// in any keyboard layout; note text is never normalized.
     pub(super) fn on_key(&mut self, key: KeyEvent) -> Option<Exit> {
+        let bound = match key.code {
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => true,
+            KeyCode::Char('j')
+                if self.editor.is_some() && key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+                true
+            }
+            KeyCode::Char('?') if self.editor.is_none() && self.popup == Popup::Help => true,
+            KeyCode::Char(c) if self.editor.is_none() && self.popup == Popup::None => {
+                matches!(
+                    c,
+                    'q' | '?'
+                        | '@'
+                        | 't'
+                        | 'w'
+                        | '1'
+                        | '2'
+                        | 'u'
+                        | 'f'
+                        | 'F'
+                        | 'R'
+                        | '<'
+                        | '>'
+                        | ']'
+                        | '['
+                        | 'a'
+                        | 'A'
+                        | 'd'
+                        | 'D'
+                        | ' '
+                ) || (c == 'p' && key.modifiers.contains(KeyModifiers::CONTROL))
+            }
+            _ => false,
+        };
         if let Some(exit) = self.dispatch(key) {
             return Some(exit);
         }
-        if (self.editor.is_none() || key.modifiers.contains(KeyModifiers::CONTROL))
+        if !bound
+            && (self.editor.is_none() || key.modifiers.contains(KeyModifiers::CONTROL))
             && let KeyCode::Char(c) = key.code
             && let Some(us) = self.layout.command_char(c)
             && us != c

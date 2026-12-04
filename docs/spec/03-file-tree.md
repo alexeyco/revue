@@ -40,6 +40,7 @@ The TUI SHALL mark the selected file with a selection strip tapering into a righ
 - **WHEN** the tree pane holds focus
 - **THEN** the strip is bright; when the diff holds focus it is dim
 - **AND** the arrow head is the strip's own color over the transparent pane
+- **AND** one empty column separates the arrow head from the diff
 
 #### Annotation count
 

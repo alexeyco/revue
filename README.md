@@ -1,56 +1,55 @@
 # revue
 
-Interactive code review for [Rex](https://www.superlogical.com/rex): press a hotkey in a tab where a coding agent (opencode / claude / codex) is running, review the git changes in a fast TUI, annotate lines or files, and hand the annotations back to that agent as one message when you close the review.
+A [Rex](https://www.superlogical.com/rex) plugin for reviewing Git changes from a coding agent's terminal, adding annotations, and sending them back to the agent.
 
-- Rust TUI (ratatui + crossterm), a fast line lexer for syntax highlighting, git2 for diffs.
-- Lua glue + a shell wrapper; no daemons.
-- Transparent, terminal-friendly colors; adaptive light/dark; Nerd Font icons where supported.
-- Nested repositories are not swallowed: changes inside ignored sub-repositories are shown too.
+Revue requires macOS, Git, Rust, and a Rex tab running OpenCode, Claude Code, or Codex.
 
-## Install
+## Installation
 
-Requires macOS with Rex, and Rust (to build the TUI). From a checkout of this repo:
-
-```sh
-./install.sh
-rex config check && rex config reload
-```
-
-`install.sh` copies the Lua glue and wrapper to `~/.local/share/revue` (override with `REVUE_HOME`), builds the binary into `~/.local/share/revue/bin/revue`, and adds a single `dofile(...)` line to `~/.config/rex/init.lua` (override with `REX_CONFIG`). Re-running refreshes the install.
-
-Without Rust, build or obtain the `revue` binary elsewhere and place it at `~/.local/share/revue/bin/revue`, then run `install.sh` (it skips the build) or add the `dofile` line manually:
+Install [Amber](https://github.com/rawnly/amber), then add the plugin to your Rex configuration (`~/.config/rex/init.lua` by default):
 
 ```lua
-dofile(os.getenv("HOME") .. "/.local/share/revue/lua/revue.lua")
+local amber = dofile(os.getenv("HOME") .. "/.local/share/rex/amber/amber.lua")
+
+amber.setup({
+  plugins = {
+    {
+      "alexeyco/revue",
+      main = "revue",
+      opts = { key = "cmd+shift+r" },
+      build = "cargo build --release --locked",
+    },
+  },
+})
 ```
 
-The wrapper finds the binary via `REVUE_BIN`, the install `bin/`, a local `target/`, or `PATH`.
+Use the path printed by the Amber installer if it differs from the example. If Amber is already configured, add the plugin entry to its existing `plugins` list.
 
-## Use
+Reload the configuration and install the plugin:
 
-Press `cmd+shift+r` in a tab running a coding agent. A review tab opens on that tab's repository. Annotate with `a` (line) or `A` (file), mark files reviewed with `Space` (press again to unmark), then `q` to send the annotations to the agent (or `ctrl+c` to discard). With no agent in the focused tab, revue errors and opens nothing.
+```sh
+rex config reload
+amber install
+```
 
-The full keymap is in [docs/keys.md](docs/keys.md); press `?` in the TUI for a cheat sheet.
+Amber builds the TUI during installation and updates. It records the installed revision in its lockfile; run `amber update alexeyco/revue` to update the plugin. Set `opts.key` to change the hotkey, or omit it to use `cmd+shift+r`.
 
-Annotations are delivered as one message: `## path:LINE (+)` headers with the quoted line(s) and your comment; file-level notes as `## path (file-level)`.
+To try a local checkout, add `path = "/absolute/path/to/revue"` to the plugin entry, remove `build`, and run `cargo build --release --locked` in the checkout. Amber does not install, update, or build plugins configured with a local path.
+
+Alternatively, run `./install.sh` from a checkout to build and install the plugin without Amber, then run `rex config check` and `rex config reload`.
+
+## Usage
+
+Press the hotkey in a tab running a supported coding agent to open its repository in a review tab. Press `a` to annotate a line, `A` to annotate a file, and `Space` to mark a file reviewed. Press `q` to send the annotations to the agent, or `ctrl+c` to discard them. Press `?` for the keymap.
 
 ## Documentation
 
-- [Behavior scenarios](docs/spec/README.md) — what revue does, as WHEN/THEN contracts.
-- [Implementation design](docs/design.md) — how it is built on Rex.
-- [Glossary](docs/glossary.md) · [Constraints](docs/constraints.md) · [Keymap](docs/keys.md).
+See the [behavior specifications](docs/spec/README.md), [design](docs/design.md), [constraints](docs/constraints.md), [glossary](docs/glossary.md), and [keymap](docs/keys.md).
 
 ## Development
 
-```sh
-cargo test          # core + adapters
-cargo clippy --all-targets -- -D warnings
-cargo fmt --check
-./scripts/verify-loop.sh <origin-block>   # live Rex loop check
-```
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the checks and PR rules.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the checks and contributor workflow.
 
 ## License
 
-[MIT](LICENSE).
+See [LICENSE](LICENSE).

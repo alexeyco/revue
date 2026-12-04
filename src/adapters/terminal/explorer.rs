@@ -15,7 +15,7 @@ impl Tui {
     pub(super) fn draw_tree(&self, f: &mut ratatui::Frame, area: Rect) {
         use unicode_width::UnicodeWidthStr;
         let focused = self.pane == Pane::Tree;
-        let width = area.width as usize;
+        let width = area.width.saturating_sub(1) as usize;
         let selected = self.selected_file();
         // Scroll like the diff pane: the selected row stays centered in view,
         // so the cursor never walks off-screen in long listings.

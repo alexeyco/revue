@@ -8,7 +8,12 @@ Open a review of the focused block's repository, bound to that block's agent, in
 
 ### Hotkey opens a review
 
-The plugin SHALL open a review tab for the focused block when `cmd+shift+r` is pressed.
+The plugin SHALL open a review tab for the focused block when its configured hotkey is pressed, defaulting to `cmd+shift+r`.
+
+#### Configured hotkey
+
+- **WHEN** the plugin is set up with `opts.key`
+- **THEN** it binds that key instead of the default
 
 #### Agent and repository present
 

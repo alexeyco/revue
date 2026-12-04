@@ -10,7 +10,7 @@ Exact values binding every requirement. The scenario specs in [spec/](spec/) ref
 
 ## Launch
 
-- Global hotkey: `cmd+shift+r`, bound in `~/.config/rex/init.lua` by one `dofile` line loading `lua/revue.lua`.
+- Global hotkey: `cmd+shift+r` by default, configurable with `opts.key` when setting up the plugin.
 - Recognized agents: `opencode`, `claude`, `codex`.
 - The review tab is labeled `revue` and closes itself when the wrapper exits (`exit.on_completion = true`).
 

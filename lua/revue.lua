@@ -150,14 +150,14 @@ end
 
 local M = {}
 
-function M.setup()
+function M.setup(opts)
   rex.action {
     name = "revue",
     title = "Revue: review in a tab",
     run = run,
   }
 
-  rex.bind("cmd+shift+r", "revue")
+  rex.bind((opts and opts.key) or "cmd+shift+r", "revue")
 end
 
 if ... == nil then
