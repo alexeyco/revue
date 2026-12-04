@@ -7,7 +7,7 @@ Read the [Code of Conduct](CODE_OF_CONDUCT.md) too. It's short, and it covers AI
 ## Setup
 
 - Install [rustup](https://rustup.rs); the pinned toolchain comes from `rust-toolchain.toml` on first build.
-- Revue is Rust + Lua. The Lua side and its tooling are still being set up; this page grows as they land.
+- Revue is Rust + Lua. The Lua glue needs no build; `rex config check` validates it after install.
 
 ## Checks
 
@@ -21,7 +21,9 @@ cargo build --release --locked
 npx --yes prettier@3.9.6 --check "**/*.md"
 ```
 
-CI runs the Rust checks on Ubuntu and macOS for every pull request, plus the Markdown formatting and PR title checks. These must pass before a PR can merge. A first-time contributor's run waits for a maintainer to approve it, so run them locally too. The Rust checks activate once `Cargo.toml` lands; until then CI checks Markdown formatting and the PR title only.
+CI runs the Rust checks on macOS for every pull request, plus the Markdown formatting check. These must pass before a PR can merge. A first-time contributor's run waits for a maintainer to approve it, so run them locally too.
+
+Criterion benchmarks (`cargo bench`, `benches/lexer.rs`) cover the lexer. They are not a CI gate; run them when touching the lexer or the wrap path.
 
 Format Markdown with `npx --yes prettier@3.9.6 --write "**/*.md"`; CI enforces the formatting check.
 
@@ -36,12 +38,12 @@ Format Markdown with `npx --yes prettier@3.9.6 --write "**/*.md"`; CI enforces t
 - **One change per PR.** A fix and a feature are two PRs.
 - **Fill in the [PR template](.github/PULL_REQUEST_TEMPLATE.md).** Every section, or a line saying why it doesn't apply.
 - **Show it working.** A visual change needs a before and after screenshot or recording. Otherwise, the test that failed before and passes after.
-- **Say where you tried it.** macOS, Windows or Linux, and whether in the running app or only in tests. "Only tests on Linux" is a fine answer; it tells the reviewer what's left.
+- **Say whether you tried it in the running app or only in tests.** "Only tests" is a fine answer; it tells the reviewer what's left.
 - **Update the docs your change makes wrong:** the README, and a line in [CHANGELOG.md](CHANGELOG.md) under the version being prepared.
 - **Leave the version alone.** The maintainer bumps it at merge time.
 - **Read your own diff top to bottom** before you open the PR.
 
-PRs are squash-merged, so the PR title becomes the commit on `master`. Write the title as one line in English, first person past tense, such as `Fixed the defaults merge`, with no `type(scope):` prefix and no full stop at the end. A check on the PR tells you if the title doesn't fit. The body follows [the template](.github/PULL_REQUEST_TEMPLATE.md), as the bullet above asks. Issues, PRs and documentation are written in English.
+PRs are squash-merged, so the PR title becomes the commit on `master`. Write the title as one line in English, first person past tense, such as `Fixed the defaults merge`, with no `type(scope):` prefix and no full stop at the end. Write the body in past tense and follow [the template](.github/PULL_REQUEST_TEMPLATE.md), as the bullet above asks. Issues, PRs and documentation are written in English.
 
 **Stacked PRs:** if your PR builds on another open PR, say so at the top. After the lower one is squash-merged, rebase yours onto `master` with `git rebase --onto origin/master <lower-branch>`. Its commits are no longer on `master` under the same names, so a plain rebase conflicts.
 

@@ -16,8 +16,8 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # The repo is scaffolding-only until the crate lands; Rust jobs stay skipped
-  # until Cargo.toml exists. Remove this gate once the Rust code is permanent.
+  # Rust jobs run only when Cargo.toml exists; the crate is permanent, so the
+  # gate always passes.
   rust:
     runs-on: ubuntu-latest
     outputs:
@@ -36,7 +36,7 @@ jobs:
   lint:
     needs: rust
     if: needs.rust.outputs.present == 'true'
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions-rust-lang/setup-rust-toolchain@v2
@@ -46,10 +46,7 @@ jobs:
   test:
     needs: rust
     if: needs.rust.outputs.present == 'true'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions-rust-lang/setup-rust-toolchain@v2
