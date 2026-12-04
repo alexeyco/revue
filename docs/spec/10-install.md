@@ -13,12 +13,17 @@ The plugin SHALL support installation and updates through Amber with the build s
 #### Install
 
 - **WHEN** Amber installs the configured plugin
-- **THEN** it loads the Lua module and builds the TUI in the managed checkout
+- **THEN** it downloads the binary for the checkout's exact release tag and macOS architecture, verifies the checksum, and loads the Lua module
 
 #### Update
 
 - **WHEN** Amber updates the configured plugin
-- **THEN** it rebuilds the TUI in the managed checkout
+- **THEN** it downloads and verifies the binary matching the updated release tag
+
+#### Download failure
+
+- **WHEN** the checkout has no release tag, the platform is unsupported, the download fails, or the checksum does not match
+- **THEN** the build step fails without installing the downloaded binary
 
 #### Local checkout
 

@@ -2,7 +2,7 @@
 
 A [Rex](https://www.superlogical.com/rex) plugin for reviewing Git changes from a coding agent's terminal, adding annotations, and sending them back to the agent.
 
-Revue requires macOS, Git, Rust, and a Rex tab running OpenCode, Claude Code, or Codex.
+Revue requires macOS, Git, and a Rex tab running OpenCode, Claude Code, or Codex.
 
 ## Installation
 
@@ -16,8 +16,9 @@ amber.setup({
     {
       "alexeyco/revue",
       main = "revue",
+      version = "v0.1.0",
       opts = { key = "cmd+shift+r" },
-      build = "cargo build --release --locked",
+      build = "sh scripts/download-release.sh",
     },
   },
 })
@@ -32,9 +33,9 @@ rex config reload
 amber install
 ```
 
-Amber builds the TUI during installation and updates. It records the installed revision in its lockfile; run `amber update alexeyco/revue` to update the plugin. Set `opts.key` to change the hotkey, or omit it to use `cmd+shift+r`.
+Amber downloads the matching macOS binary during installation and updates and verifies its checksum. It records the installed revision in its lockfile; change `version` and run `amber update alexeyco/revue` to update the plugin. Set `opts.key` to change the hotkey, or omit it to use `cmd+shift+r`.
 
-To try a local checkout, add `path = "/absolute/path/to/revue"` to the plugin entry, remove `build`, and run `cargo build --release --locked` in the checkout. Amber does not install, update, or build plugins configured with a local path.
+To try a local checkout, add `path = "/absolute/path/to/revue"` to the plugin entry, remove `version` and `build`, and run `cargo build --release --locked` in the checkout. This requires Rust. Amber does not install, update, or build plugins configured with a local path.
 
 ## Usage
 
