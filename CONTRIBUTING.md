@@ -43,7 +43,7 @@ Format Markdown with `npx --yes prettier@3.9.6 --write "**/*.md"`; CI enforces t
 - **Leave the version alone.** The maintainer bumps it at merge time.
 - **Read your own diff top to bottom** before you open the PR.
 
-PRs are squash-merged, so the PR title becomes the commit on `master`. Write the title as one line in English, first person past tense, such as `Fixed the defaults merge`, with no `type(scope):` prefix and no full stop at the end. The body follows [the template](.github/PULL_REQUEST_TEMPLATE.md), as the bullet above asks. Issues, PRs and documentation are written in English.
+PRs are squash-merged, so the PR title becomes the commit on `master`. Write the title as one line in English, first person past tense, such as `Fixed the defaults merge`, with no `type(scope):` prefix and no full stop at the end. Write the body in past tense and follow [the template](.github/PULL_REQUEST_TEMPLATE.md), as the bullet above asks. Issues, PRs and documentation are written in English.
 
 **Stacked PRs:** if your PR builds on another open PR, say so at the top. After the lower one is squash-merged, rebase yours onto `master` with `git rebase --onto origin/master <lower-branch>`. Its commits are no longer on `master` under the same names, so a plain rebase conflicts.
 
