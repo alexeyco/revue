@@ -15,7 +15,7 @@ If a scenario and the implementation disagree, the implementation is wrong.
 7. [Statusline and help](07-statusline.md) — mode, indicators, counts, cheat sheet.
 8. [Leaving and delivery](08-delivery.md) — exit keys, wrapper delivery.
 9. [Message format](09-message-format.md) — the exact delivered text.
-10. [Install](10-install.md) — install script, binary resolution, releases.
+10. [Install](10-install.md) — Amber installation, binary resolution, releases.
 11. [Keyboard layout](11-keyboard.md) — physical-key commands in any layout, raw note text.
 
 ## Out of scope

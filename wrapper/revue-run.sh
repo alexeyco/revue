@@ -47,7 +47,7 @@ fi
 if [ -z "$BIN" ] && command -v revue >/dev/null 2>&1; then
   BIN=$(command -v revue)
 fi
-[ -n "$BIN" ] && [ -x "$BIN" ] || fail "revue binary not found (run install.sh, build it, or set REVUE_BIN)"
+[ -n "$BIN" ] && [ -x "$BIN" ] || fail "revue binary not found (build it or set REVUE_BIN)"
 
 # Detect light/dark for adaptive colors (macOS AppleInterfaceStyle; absent = light).
 scheme="dark"

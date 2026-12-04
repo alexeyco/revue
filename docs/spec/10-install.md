@@ -6,25 +6,24 @@ Install the plugin and provide the TUI binary locally; no package manager formul
 
 ## Requirements
 
-### Install script
+### Amber installation
 
-`install.sh` SHALL install the glue and wrapper and build the binary.
+The plugin SHALL support installation and updates through Amber with the build step documented in the README.
 
 #### Install
 
-- **WHEN** `install.sh` runs from a checkout
-- **THEN** it copies the glue and wrapper to `~/.local/share/revue` (override `REVUE_HOME`)
-- **AND** builds the binary into `bin/` and writes one idempotent `dofile(...)` line into `~/.config/rex/init.lua` (override `REX_CONFIG`)
+- **WHEN** Amber installs the configured plugin
+- **THEN** it loads the Lua module and builds the TUI in the managed checkout
 
-#### Re-run
+#### Update
 
-- **WHEN** `install.sh` runs again
-- **THEN** it refreshes the install
+- **WHEN** Amber updates the configured plugin
+- **THEN** it rebuilds the TUI in the managed checkout
 
-#### No Rust
+#### Local checkout
 
-- **WHEN** cargo is unavailable
-- **THEN** the script skips the build; place a prebuilt binary at `~/.local/share/revue/bin/revue`
+- **WHEN** Amber loads a local checkout
+- **THEN** the user builds the TUI in that checkout
 
 ### Binary resolution
 
@@ -33,7 +32,7 @@ The wrapper SHALL locate the TUI binary without a network request.
 #### Resolution order
 
 - **WHEN** the wrapper starts
-- **THEN** it uses `REVUE_BIN`, else the install `bin/`, else a local `target/release` or `target/debug`, else `PATH`
+- **THEN** it uses `REVUE_BIN`, else `bin/`, else a local `target/release` or `target/debug`, else `PATH`
 
 #### Relocatable
 

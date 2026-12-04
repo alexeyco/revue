@@ -1,7 +1,6 @@
 -- revue.lua — Rex glue for the revue review plugin.
 --
--- Loaded by one dofile line in ~/.config/rex/init.lua:
---   dofile("<install-dir>/lua/revue.lua")
+-- Loaded through Amber or directly from the Rex configuration.
 -- Behavior contract: docs/spec/. Validates the agent, opens a tab, and the
 -- tab runs the wrapper which launches the TUI and delivers the annotations.
 --

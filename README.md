@@ -36,8 +36,6 @@ Amber builds the TUI during installation and updates. It records the installed r
 
 To try a local checkout, add `path = "/absolute/path/to/revue"` to the plugin entry, remove `build`, and run `cargo build --release --locked` in the checkout. Amber does not install, update, or build plugins configured with a local path.
 
-Alternatively, run `./install.sh` from a checkout to build and install the plugin without Amber, then run `rex config check` and `rex config reload`.
-
 ## Usage
 
 Press the hotkey in a tab running a supported coding agent to open its repository in a review tab. Press `a` to annotate a line, `A` to annotate a file, and `Space` to mark a file reviewed. Press `q` to send the annotations to the agent, or `ctrl+c` to discard them. Press `?` for the keymap.

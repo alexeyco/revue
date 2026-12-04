@@ -121,6 +121,6 @@ A repository may contain other git repositories, including inside git-ignored di
 ## Packaging / install (M4)
 
 - **Relocatable:** the Lua glue resolves the wrapper relative to its own file (`debug.getinfo`), and the wrapper resolves the binary via `REVUE_BIN`, the install `bin/`, a local `target/`, or `PATH` — so the plugin runs from the repo or any install directory.
-- **`install.sh` (single source):** copies glue + wrapper to `~/.local/share/revue` (`REVUE_HOME`), builds the binary (`cargo build --release`) into `bin/`, and writes one idempotent `dofile(...)` line into `~/.config/rex/init.lua` (`REX_CONFIG`). Re-running refreshes.
+- **Amber installation:** Amber loads the Lua module and runs the configured `cargo build --release --locked` build step in its managed checkout. Local checkouts are built separately.
 - **Docs:** a README install section (no separate INSTALL.md, no RECIPE.md, no brew tap).
 - **Releases:** `.github/workflows/release.yml` builds `aarch64`/`x86_64` macOS binaries on a maintainer-pushed `v*` tag and publishes `revue-<version>-<target>.tar.gz` + `.sha256` assets. The workflow never picks a version.

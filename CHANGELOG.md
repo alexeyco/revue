@@ -20,6 +20,6 @@ First release: the revue plugin for Rex.
 - Command keys work in any keyboard layout: unbound characters resolve to the physical key's US command via macOS TIS; note text is typed as-is.
 - Nested repositories: changes inside ignored sub-repositories are aggregated with root-relative paths.
 - Adaptive light/dark scheme and Nerd Font icons with a Unicode fallback.
-- `install.sh` and a release workflow building macOS binaries on a `v*` tag.
+- A release workflow building macOS binaries on a `v*` tag.
 - A clap CLI: `--scheme light|dark` (validated, case-insensitive), an optional repository directory argument, `--help` and `--version`.
 - Criterion benchmarks for the syntax lexer (`cargo bench`).
