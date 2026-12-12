@@ -9,7 +9,7 @@
 -- block_id = ctx.block_id: rex.block.call would auto-fill the server's active
 -- block, which can differ from the app-focused block the hotkey applies to.
 
-local AGENTS = { opencode = true, claude = true, codex = true }
+local AGENTS = { opencode = true, claude = true, codex = true, pi = true }
 
 -- The queued session.select fires only after run returns, while the app may
 -- still be learning about a just-created window from its event stream. Give

@@ -2,7 +2,7 @@
 
 Terms used across the revue documentation.
 
-- **Agent** — a coding CLI running in a Rex block: `opencode`, `claude`, or `codex`.
+- **Agent** — a coding CLI running in a Rex block: `opencode`, `claude`, `codex`, or `pi`.
 - **Annotation (note)** — a comment attached to a diff line or a whole file, delivered to the agent on close; may span lines.
 - **Card** — the note's visual block under the annotated line (or at the top of the diff for a file note): an accent strip over the gutter columns, a soft wash over the rest.
 - **Changed mode** — the default file view: every change against HEAD (staged and unstaged together) plus untracked files.
