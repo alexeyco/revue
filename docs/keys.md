@@ -1,6 +1,8 @@
 # Keymap
 
-Every bound key. Cursor movement is arrows-only; out-of-scope features stay unbound. Commands follow the physical key, so any keyboard layout works; note text is typed as-is. See [constraints](constraints.md).
+Every bound key. Cursor movement is arrows-only; out-of-scope features stay
+unbound. Commands follow the physical key, so any keyboard layout works; note
+text is typed as-is. See the [behavior specifications](spec/index.md).
 
 ## Navigation
 
@@ -34,9 +36,15 @@ Every bound key. Cursor movement is arrows-only; out-of-scope features stay unbo
 | `@`     | annotation list popup             |
 | `Space` | toggle reviewed; marking advances |
 
-`a`, `A`, `d` and `D` work from either pane: from the tree they focus the diff first. A note renders (and edits in place) as a card: a full-width wash in the note hue, as wide as the line tints.
+`a`, `A`, `d` and `D` work from either pane: from the tree they focus the diff
+first. A note renders (and edits in place) as a card: a full-width wash in the
+note hue, as wide as the line tints.
 
-In the editor: `Enter` saves, `shift+enter` / `ctrl+enter` / `alt+enter` / `ctrl+j` break the line, `Esc` cancels; on terminals that send a plain `Enter` for `shift+enter` (Rex, Apple's Terminal), holding Shift still breaks the line; `←`/`→`/`↑`/`↓` move the caret and `Backspace` deletes at it. An empty editor shows a dim `note…` placeholder.
+In the editor: `Enter` saves, `shift+enter` / `ctrl+enter` / `alt+enter` /
+`ctrl+j` break the line, `Esc` cancels; on terminals that send a plain `Enter`
+for `shift+enter` (Rex, Apple's Terminal), holding Shift still breaks the line;
+`←`/`→`/`↑`/`↓` move the caret and `Backspace` deletes at it. An empty editor
+shows a dim `note…` placeholder.
 
 ## View and help
 
@@ -53,4 +61,5 @@ In the editor: `Enter` saves, `shift+enter` / `ctrl+enter` / `alt+enter` / `ctrl
 | `ctrl+c` | quit without sending                          |
 | `Esc`    | close popup / cancel edit; inert at top level |
 
-`q` acts only at the top level: with the editor open it is note text, with a popup open it is inert. `ctrl+c` discards from anywhere, the editor included.
+`q` acts only at the top level: with the editor open it is note text, with a
+popup open it is inert. `ctrl+c` discards from anywhere, the editor included.

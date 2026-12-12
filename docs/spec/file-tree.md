@@ -2,13 +2,23 @@
 
 ## Purpose
 
-Show the files hierarchically and navigate them. See [constraints](../constraints.md) and [glossary](../glossary.md).
+Show the files hierarchically and navigate them. See [glossary](../glossary.md).
+
+## Global Constraints
+
+- Diff snapshot cap: 8 MiB - 1 KiB (8 387 584 bytes); at or above it, the read
+  fails with an error.
+- File read cap: 1 MiB; a missing or larger file reads as empty (it stays in the
+  tree, its content unavailable).
+- Syntax highlighting is skipped for files over 5000 lines.
+- Explorer width: 30 columns default, 16–60 range, 2 columns per `<`/`>` press.
 
 ## Requirements
 
 ### Hierarchical explorer
 
-The TUI SHALL show a directory tree with plain indentation, directories before files, each alphabetical.
+The TUI SHALL show a directory tree with plain indentation, directories before
+files, each alphabetical.
 
 #### Always expanded
 
@@ -19,11 +29,13 @@ The TUI SHALL show a directory tree with plain indentation, directories before f
 #### File icons
 
 - **WHEN** a file row is drawn
-- **THEN** it leads with a type-colored icon; directories render in one uniform color
+- **THEN** it leads with a type-colored icon; directories render in one uniform
+  color
 
 ### Cursor navigates files only
 
-The TUI SHALL move the cursor over files in visual top-to-bottom order, skipping directories.
+The TUI SHALL move the cursor over files in visual top-to-bottom order, skipping
+directories.
 
 #### Moving onto a file
 
@@ -33,7 +45,8 @@ The TUI SHALL move the cursor over files in visual top-to-bottom order, skipping
 
 ### Selection cursor
 
-The TUI SHALL mark the selected file with a selection strip tapering into a right-pointing arrow head.
+The TUI SHALL mark the selected file with a selection strip tapering into a
+right-pointing arrow head.
 
 #### Focused and unfocused
 
@@ -45,7 +58,8 @@ The TUI SHALL mark the selected file with a selection strip tapering into a righ
 #### Annotation count
 
 - **WHEN** a file has annotations
-- **THEN** their count is right-aligned one column short of the arrow, so the arrow never overlaps it
+- **THEN** their count is right-aligned one column short of the arrow, so the
+  arrow never overlaps it
 
 #### Reviewed file
 
@@ -83,9 +97,9 @@ The TUI SHALL distinguish why the tree is empty.
 #### Clean branch
 
 - **WHEN** the snapshot has no files (nothing changed, nothing untracked)
-- **THEN** the tree stays empty (see [diff view](04-diff-view.md))
+- **THEN** the tree stays empty (see [diff view](diff-view.md))
 
 #### All reviewed and hidden
 
 - **WHEN** every file is reviewed and `F` hides them all
-- **THEN** the tree stays empty (see [reviewed](06-reviewed.md))
+- **THEN** the tree stays empty (see [reviewed](reviewed.md))
