@@ -4,7 +4,8 @@
 -- Behavior contract: docs/spec/. Validates the agent, opens a tab, and the
 -- tab runs the wrapper which launches the TUI and delivers the annotations.
 --
--- Every Rex call below uses a verified form (see docs/design.md). Terminal
+-- Every Rex call below uses a verified form (see docs/architecture/constraints.md).
+-- Terminal
 -- methods are called via rex.call("block.method", ...) with an EXPLICIT
 -- block_id = ctx.block_id: rex.block.call would auto-fill the server's active
 -- block, which can differ from the app-focused block the hotkey applies to.
