@@ -2,7 +2,7 @@
 
 A [Rex](https://www.superlogical.com/rex) plugin for reviewing Git changes from a coding agent's terminal, adding annotations, and sending them back to the agent.
 
-Revue requires macOS, Git, and a Rex tab running OpenCode, Claude Code, or Codex.
+Revue requires macOS, Git, and a Rex tab running OpenCode, Claude Code, Codex, or Pi.
 
 ## Installation
 

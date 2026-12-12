@@ -58,7 +58,7 @@ The plugin SHALL detect the agent and read the cwd from the focused block explic
 #### Detection order
 
 - **WHEN** detecting the agent
-- **THEN** the plugin reads `program_status` records and takes the first whose app is `opencode`, `claude`, or `codex`
+- **THEN** the plugin reads `program_status` records and takes the first whose app is `opencode`, `claude`, `codex`, or `pi`
 - **AND** falls back to the foreground process name when no record matches
 
 ### Delivery address is fixed at creation
