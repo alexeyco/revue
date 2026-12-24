@@ -31,9 +31,11 @@ flowchart LR
 | ---------------- | --------------------------------------------------------------------------- |
 | User             | Presses the hotkey, annotates lines in the tab, quits or discards           |
 | Agent block      | The agent the user was talking to; receives the delivered message           |
-| Git repositories | The root repository and any nested ones; read only                          |
+| Git repositories | Provides diff and status snapshots for the root and nested repositories     |
 | Rex app          | Runs the hotkey action, shows the tab, renders the TUI, owns the blocks     |
 | `rex` CLI        | Carries the paste and the Enter key to the origin block after the TUI exits |
+
+Reading Git status may refresh cached file metadata in the index.
 
 ## Technical Context
 

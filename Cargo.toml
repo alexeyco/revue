@@ -1,13 +1,13 @@
 [package]
 name = "revue"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 
 [dependencies]
 anyhow = "1.0"
 clap = { version = "4.5", features = ["derive"] }
 crossterm = "0.29.0"
-git2 = { version = "0.21.0", features = ["vendored-libgit2"] }
+git2 = { version = "0.22.0", features = ["vendored-libgit2"] }
 has-nerd-font = "0.20260228.0"
 ratatui = "0.30.2"
 thiserror = "2.0"
