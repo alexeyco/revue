@@ -33,8 +33,8 @@ in the repo.
 
 ## Git boundaries
 
-- Never push directly to `master` and never merge a PR yourself: every change
-  goes through a branch and a PR the maintainer squash-merges.
+- Never push directly to `master`. Submit changes through a branch and a PR.
+  Squash-merge the PR with explicit user approval after CI passes.
 - The release version is the maintainer's call: never pick, bump, or assume a
   version, and never create or push a tag on your own — ask which version is
   being released first.
